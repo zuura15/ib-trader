@@ -60,10 +60,10 @@ def test_crypto_hint_beats_stock_ticker_collision():
 
 
 def test_chart_anchors_follow_bot_configs():
-    # The Bitcoin chart (slot 11) was retired 2026-11-29 for MYMZ6; crypto
-    # routing above stays supported for watchlist/ad-hoc charts.
+    # The Bitcoin chart slot was retired from the UI 2026-11-29 for MYMZ6;
+    # its bot YAML stays until the bots-table row is dropped.
     types = wr.chart_anchor_sec_types()
-    assert "BTC" not in types
+    assert types.get("BTC") == "CRYPTO"
     assert types.get("MYMZ6") == "FUT"
     assert types.get("GCG7") == "FUT"
     assert wr.chart_anchor_symbols() == list(types)
