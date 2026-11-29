@@ -59,9 +59,12 @@ def test_crypto_hint_beats_stock_ticker_collision():
     assert watch_contract_spec("GCZ6", "FUT") == ("FUT", "SMART", "USD")
 
 
-def test_bitcoin_chart_bot_is_anchored_as_crypto():
+def test_chart_anchors_follow_bot_configs():
+    # The Bitcoin chart (slot 11) was retired 2026-11-29 for MYMZ6; crypto
+    # routing above stays supported for watchlist/ad-hoc charts.
     types = wr.chart_anchor_sec_types()
-    assert types.get("BTC") == "CRYPTO"
+    assert "BTC" not in types
+    assert types.get("MYMZ6") == "FUT"
     assert types.get("GCG7") == "FUT"
     assert wr.chart_anchor_symbols() == list(types)
 

@@ -3,6 +3,15 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-11-29
+
+### Changed
+- **Micro Dow chart replaces Bitcoin.** New chart slot 12 for MYMZ6
+  (Micro E-mini Dow, Dec 2026, $0.50/point) sits next to the YMZ6
+  chart. The watch-only Bitcoin chart (slot 11) is retired and pruned
+  from saved layouts; crypto charting support stays in the code.
+  MYMZ6 is also on the watchlist.
+
 ## 2026-11-27
 
 ### Added

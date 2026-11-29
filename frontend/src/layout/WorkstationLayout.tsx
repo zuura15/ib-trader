@@ -147,10 +147,11 @@ const MIGRATED_TABS: Array<{
     component: 'chart-bot', name: 'YMZ6', anchor: 'chart-bot',
     config: { slot: 10 }, slot: 10, anchorSlot: 8,
   },
-  // Bitcoin (slot 11, added 2026-11-21) — next to the Dow chart.
+  // Dec Micro Dow (slot 12, added 2026-11-29) — next to the Dow chart.
+  // Took the place of Bitcoin (slot 11, retired below).
   {
-    component: 'chart-bot', name: 'BTC', anchor: 'chart-bot',
-    config: { slot: 11 }, slot: 11, anchorSlot: 10,
+    component: 'chart-bot', name: 'MYMZ6', anchor: 'chart-bot',
+    config: { slot: 12 }, slot: 12, anchorSlot: 10,
   },
 ];
 
@@ -165,6 +166,7 @@ const REMOVED_CHART_SLOTS = new Set<number>([
       // repurposed ESU6 → CLV6).
   3,  // Sep Micro NQ (MNQU6) — expired 2026-09-18; Dec pair remains.
   4,  // Sep NQ (NQU6) — expired 2026-09-18.
+  11, // Bitcoin (BTC, watch-only crypto) — dropped 2026-11-29 for MYMZ6.
 ]);
 
 function migrateLayoutJson(raw: any): any {
