@@ -6,6 +6,9 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 ## 2026-11-29
 
 ### Changed
+- **Qty spinner steps by 1 for micro futures.** The chart-pane qty
+  arrows on MES/MNQ/MGC/MYM and other micros now move 1 contract per
+  click (was 10), on desktop and mobile alike.
 - **Micro Dow chart replaces Bitcoin.** New chart slot 12 for MYMZ6
   (Micro E-mini Dow, Dec 2026, $0.50/point) sits next to the YMZ6
   chart. The watch-only Bitcoin chart (slot 11) is retired and pruned
