@@ -1660,6 +1660,11 @@ async def _raise_eth_cap_alert(
     )
 
 
+
+# Order statuses that mean IB has not yet accepted the order. The walker
+# holds (no amend, no price step) while the order is in one of these.
+_UNACKED_ORDER_STATUSES = frozenset({"PendingSubmit", "ApiPending", "ValidationError"})
+
 async def _walk_limit_aggressive(
     ctx: AppContext, con_id: int, ib_order_id: str, symbol: str, side: str,
     trigger_price: Decimal, interval_seconds: float,
@@ -1704,6 +1709,7 @@ async def _walk_limit_aggressive(
     )
     track = ctx.tracker.get(ib_order_id)
     last_sent = trigger_price
+    unacked_logged = False
 
     redis = getattr(ctx, "redis", None)
     state_store = None
@@ -1850,6 +1856,18 @@ async def _walk_limit_aggressive(
                 "hit_cap": False,
                 "last_sent_price": last_sent,
             }
+        if _pre_st in _UNACKED_ORDER_STATUSES:
+            # IB hasn't accepted the order yet (FUT orders show
+            # ``ValidationError`` from warning 2109 until IB acks). Amending
+            # now queues blind modifies and walks the price with no market
+            # feedback — hold this tick instead and re-check next interval.
+            if not unacked_logged:
+                logger.info(
+                    '{"event": "SMART_MARKET_WAIT_ACK", "ib_order_id": "%s", '
+                    '"status": "%s"}', ib_order_id, _pre_st,
+                )
+                unacked_logged = True
+            continue
 
         try:
             await ctx.ib.amend_order(ib_order_id, step_price)

@@ -236,6 +236,28 @@ def _display_symbol(contract) -> str | None:
         return f"{sym} {expiry[:6]}"
     return sym
 
+
+# Statuses IB reports only after it has accepted an order. ``PendingSubmit``
+# and ``ValidationError`` (ib_async's label for an order warning such as
+# 2109) can arrive before IB has recorded the order, so they don't count.
+_ACKED_STATUSES = frozenset({
+    "PreSubmitted", "Submitted", "Filled", "Cancelled", "ApiCancelled",
+    "PendingCancel", "Inactive",
+})
+
+
+def _order_acknowledged(trade) -> bool:
+    """True once IB has accepted the order and an amend is safe to send."""
+    status = trade.orderStatus.status or ""
+    if status in _ACKED_STATUSES:
+        return True
+    if status in ("", "PendingSubmit", "ApiPending", "ValidationError"):
+        # permId alone is not enough while PendingSubmit: IB assigns it
+        # before the order is working, and modifies then queue up behind it.
+        return False
+    return bool(getattr(trade.order, "permId", 0))
+
+
 class InsyncClient(IBClientBase):
     """IB API client implemented via ib_async.
 
@@ -1566,19 +1588,23 @@ class InsyncClient(IBClientBase):
                 "IB rejects amends from a non-owning client — this order "
                 "is bound to another session (TWS); modify it there",
             )
-        # Wait for IB to acknowledge the order (assign permId) before amending.
-        # Amending while still PendingSubmit causes error 103 (duplicate order id)
-        # because IB hasn't recorded the order yet and treats the amendment as a
-        # second new order with the same client-assigned orderId.
+        # Wait for IB to acknowledge the order before amending.
+        # Amending an unacknowledged order causes error 103 (duplicate order
+        # id) or, worse, queues a burst of modifies IB must chew through
+        # before the order ever reaches the exchange. Every FUT order draws
+        # warning 2109 (outsideRth ignored), which ib_async records as status
+        # ``ValidationError`` with permId 0 — that is NOT an acknowledgement.
+        # When IB was slow to ack, the walker sent ~50 blind amends and the
+        # order sat 30-70s before filling several ticks worse.
         for _ in range(50):  # up to 5 s in 100 ms steps
-            status = trade.orderStatus.status
-            if status and status not in ("", "PendingSubmit"):
+            if _order_acknowledged(trade):
                 break
             await asyncio.sleep(0.1)
         else:
             logger.warning(
-                '{"event": "ORDER_AMENDED", "warning": "order still PendingSubmit after 5s, skipping", '
-                '"ib_order_id": "%s"}', ib_order_id
+                '{"event": "ORDER_AMENDED", "warning": "order not acknowledged by IB after 5s, skipping", '
+                '"ib_order_id": "%s", "status": "%s"}',
+                ib_order_id, trade.orderStatus.status,
             )
             return
         if otype.startswith("STP"):

@@ -5,6 +5,17 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
 ## 2026-11-29
 
+### Fixed
+- **SMART_MARKET no longer amends an order IB hasn't accepted.** Every
+  futures order draws IB warning 2109, which ib_async reports as status
+  `ValidationError` before IB acknowledges the order. The walker treated
+  that as live and, when IB was slow to ack, fired ~50 amends in 12 s,
+  walking the price several ticks with no market feedback (MNQZ6 sell
+  196507: 73 s to fill, 7 points worse; MGCG7 195224: 34 s). The walker
+  now holds while the order is PendingSubmit / ApiPending /
+  ValidationError (`SMART_MARKET_WAIT_ACK`), and `amend_order` waits for
+  a real acknowledgement instead of any non-PendingSubmit status.
+
 ### Changed
 - **Qty spinner steps by 1 for micro futures.** The chart-pane qty
   arrows on MES/MNQ/MGC/MYM and other micros now move 1 contract per
