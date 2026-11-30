@@ -146,6 +146,9 @@ ib_completed_orders_cooldown: 300
 # Chart-pane realized-P&L rollup (per-contract 24h + today figures, swept
 # from IB executions so manual TWS trades are included).
 pnl_rollup_interval_seconds: 60
+# Oldest futures LIFO basis (s) trusted for live/close P&L; older or
+# mismatched bases fall back to IB average cost.
+lifo_basis_max_age_seconds: 180
 # Futures session boundary, in server-local hour (24h). The "today" P&L
 # is measured from the most recent occurrence of this hour. 15 = 3 PM
 # server-local = the CME Globex reopen for a Pacific desk (17:00 CT).

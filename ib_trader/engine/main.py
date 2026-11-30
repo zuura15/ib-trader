@@ -1255,6 +1255,8 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
     )
     from ib_trader.redis.state import StateKeys
 
+    import time
+    from decimal import Decimal, InvalidOperation
     from ib_trader.engine.lifo_pnl import compute_lifo
     from ib_trader.logging_.alerts import log_and_alert
 
@@ -1366,6 +1368,20 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
                     dedup_key="LIFO_HISTORY_READ_FAILED",
                 )
             lifo = compute_lifo(execs, fut_positions, history)
+            # Stamp each basis with when it was built and the IB average
+            # cost it was built against, so consumers can tell a basis
+            # that no longer matches the live position (lifo_basis_current).
+            stamped_at = time.monotonic()
+            for sym, res in lifo.items():
+                res.computed_at = stamped_at
+                _pos = fut_positions.get(sym) or {}
+                try:
+                    res.ib_avg_cost = (
+                        Decimal(str(_pos["avg_cost"]))
+                        if _pos.get("avg_cost") is not None else None
+                    )
+                except (InvalidOperation, ValueError, TypeError):
+                    res.ib_avg_cost = None
             ctx.lifo_basis = lifo
             for sym, res in lifo.items():
                 state = (res.reason, res.seed_source, res.history_note)

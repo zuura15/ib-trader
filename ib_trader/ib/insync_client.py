@@ -2061,7 +2061,19 @@ class InsyncClient(IBClientBase):
             # 2026-06-11 "all P&L shows zero" bug). Instead we read
             # ``ib.fills()`` below, where ib_async pairs the reports into
             # the stored Fill objects in place as they arrive.
-            await self.__ib.reqExecutionsAsync(exec_filter)
+            # Bounded: across a Gateway disconnect IB never answers, and an
+            # unbounded await hung the P&L sweep for good (2026-11-29), so
+            # the LIFO basis froze and every later close used stale lots.
+            await asyncio.wait_for(
+                self.__ib.reqExecutionsAsync(exec_filter),
+                self._order_snapshot_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                '{"event": "REQ_EXECUTIONS_TIMEOUT", "timeout_s": %s}',
+                self._order_snapshot_timeout,
+            )
+            return []
         except Exception as e:
             logger.warning(
                 '{"event": "REQ_EXECUTIONS_FAILED", "error": "%s"}', str(e),

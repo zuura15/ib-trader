@@ -6,6 +6,14 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 ## 2026-11-29
 
 ### Fixed
+- **Futures P&L no longer freezes after an IB reconnect.** The P&L sweep's
+  `reqExecutions` had no timeout; when the 21:20 watchdog reconnect
+  dropped it, the sweep hung for good, the LIFO basis froze on a 21:17
+  MNQZ6 lot, and later closes showed P&L far off IB's (e.g. +$176.78 vs
+  IB -$17.44); the live chart P&L used the same stale cost. The request
+  is now bounded (`ib_order_snapshot_timeout`), and a LIFO basis is used
+  only while it is recent (`lifo_basis_max_age_seconds`, 180) and matches
+  IB's current quantity AND average cost; otherwise IB's average cost.
 - **SMART_MARKET no longer amends an order IB hasn't accepted.** Every
   futures order draws IB warning 2109, which ib_async reports as status
   `ValidationError` before IB acknowledges the order. The walker treated

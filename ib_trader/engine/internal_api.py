@@ -816,30 +816,37 @@ async def get_positions():
     """
     if _ctx is None:
         raise HTTPException(status_code=503, detail="Engine not initialized")
-    return with_lifo_cost(_ctx.positions_cache, _ctx.lifo_basis)
+    return with_lifo_cost(
+        _ctx.positions_cache, _ctx.lifo_basis,
+        max_age_s=float(_ctx.settings.get("lifo_basis_max_age_seconds", 180)),
+    )
 
 
-def with_lifo_cost(positions: list[dict], lifo_basis: dict) -> list[dict]:
+def with_lifo_cost(
+    positions: list[dict], lifo_basis: dict, max_age_s: float = 180.0,
+    now: float | None = None,
+) -> list[dict]:
     """Attach ``lifo_avg_cost`` to FUT positions (GH #101).
 
     ``avg_cost`` stays IB's average cost (bots and anything else read it);
     the UI prefers ``lifo_avg_cost`` when present. Attached only while the
-    LIFO lots add up to the position IB reports — right after a fill the
-    basis may lag by a sweep, and IB's number is the honest fallback.
+    LIFO basis is fresh and matches the position IB reports (quantity and
+    average cost) — right after a fill the basis may lag by a sweep, and
+    IB's number is the honest fallback.
     """
-    from decimal import Decimal, InvalidOperation
+    import time
 
+    from ib_trader.engine.lifo_pnl import lifo_basis_current
+
+    now = time.monotonic() if now is None else now
     out = []
     for p in positions:
         res = lifo_basis.get(p.get("local_symbol") or "") if (
             (p.get("sec_type") or "").upper() == "FUT") else None
-        if res is not None and res.method == "lifo" and res.avg_cost is not None:
-            try:
-                qty_matches = Decimal(str(p.get("quantity"))) == res.open_qty
-            except (InvalidOperation, ValueError, TypeError):
-                qty_matches = False
-            if qty_matches:
-                p = {**p, "lifo_avg_cost": str(res.avg_cost)}
+        if res is not None and res.avg_cost is not None and lifo_basis_current(
+            res, p.get("quantity"), p.get("avg_cost"), now, max_age_s,
+        ):
+            p = {**p, "lifo_avg_cost": str(res.avg_cost)}
         out.append(p)
     return out
 

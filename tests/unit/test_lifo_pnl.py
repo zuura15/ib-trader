@@ -151,14 +151,55 @@ def test_rollup_without_lifo_is_ib_average_cost():
     assert out["method"] == "avg" and out["pnl_24h"] == 140.0
 
 
-def test_positions_get_lifo_cost_only_when_qty_matches():
+def _stamp(lifo, ib_avg, at=1000.0):
+    """Stamp bases the way the engine sweep does."""
+    for res in lifo.values():
+        res.computed_at = at
+        res.ib_avg_cost = D(str(ib_avg))
+    return lifo
+
+
+def test_positions_get_lifo_cost_only_when_basis_matches():
     execs = [_ex(1, "BOT", 1, 100), _ex(2, "BOT", 1, 110), _ex(3, "SLD", 1, 112)]
-    lifo = compute_lifo(execs, _pos(1, 105))
+    lifo = _stamp(compute_lifo(execs, _pos(1, 105)), 105)
     pos = [{"sec_type": "FUT", "local_symbol": "NQZ6", "quantity": "1", "avg_cost": "105"}]
-    assert with_lifo_cost(pos, lifo)[0]["lifo_avg_cost"] == "100"
+    assert with_lifo_cost(pos, lifo, now=1010.0)[0]["lifo_avg_cost"] == "100"
     assert "lifo_avg_cost" not in pos[0]            # cache not mutated
     stale = [{**pos[0], "quantity": "2"}]           # basis lags a new fill
-    assert "lifo_avg_cost" not in with_lifo_cost(stale, lifo)[0]
+    assert "lifo_avg_cost" not in with_lifo_cost(stale, lifo, now=1010.0)[0]
+
+
+def test_positions_drop_lifo_cost_for_same_qty_new_position():
+    # 2026-11-29: flat -> buy 2 at a new price. The basis still held the
+    # earlier 2-lot position; qty matched, so the panel showed P&L off
+    # the old lots. IB's average cost differs, so the basis is rejected.
+    execs = [_ex(1, "BOT", 1, 100), _ex(2, "BOT", 1, 110), _ex(3, "SLD", 1, 112)]
+    lifo = _stamp(compute_lifo(execs, _pos(1, 105)), 105)
+    pos = [{"sec_type": "FUT", "local_symbol": "NQZ6", "quantity": "1", "avg_cost": "130"}]
+    assert "lifo_avg_cost" not in with_lifo_cost(pos, lifo, now=1010.0)[0]
+
+
+def test_positions_drop_lifo_cost_when_basis_is_old():
+    execs = [_ex(1, "BOT", 1, 100), _ex(2, "BOT", 1, 110), _ex(3, "SLD", 1, 112)]
+    lifo = _stamp(compute_lifo(execs, _pos(1, 105)), 105)
+    pos = [{"sec_type": "FUT", "local_symbol": "NQZ6", "quantity": "1", "avg_cost": "105"}]
+    assert "lifo_avg_cost" not in with_lifo_cost(
+        pos, lifo, max_age_s=180, now=1000.0 + 181,
+    )[0]
+
+
+def test_lifo_basis_current_rules():
+    from ib_trader.engine.lifo_pnl import LifoResult, Lot, lifo_basis_current
+
+    res = LifoResult(method="lifo", lots=[Lot(qty=D("2"), cost=D("27077.5"))],
+                     computed_at=0.0, ib_avg_cost=D("27078.055"))
+    assert lifo_basis_current(res, D("2"), D("27078.055"), 10, 180)
+    assert not lifo_basis_current(res, D("2"), D("27126.055"), 10, 180)
+    assert not lifo_basis_current(res, D("1"), D("27078.055"), 10, 180)
+    assert not lifo_basis_current(res, D("2"), D("27078.055"), 500, 180)
+    unstamped = LifoResult(method="lifo", lots=res.lots)
+    assert not lifo_basis_current(unstamped, D("2"), D("27078.055"), 10, 180)
+    assert not lifo_basis_current(None, D("2"), D("1"), 10, 180)
 
 
 # ---------------------------------------------------------------------------

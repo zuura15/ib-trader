@@ -469,11 +469,14 @@ async def execute_order(
                     pre_qty = Decimal(str(_q))
                     pre_avg = Decimal(str(_a))
                 if (_p.get("sec_type") or "").upper() == "FUT" and pre_qty:
+                    import time as _time
+                    from ib_trader.engine.lifo_pnl import Lot, lifo_basis_current
                     _res = (getattr(ctx, "lifo_basis", None) or {}).get(
                         _p.get("local_symbol") or "")
-                    if (_res is not None and _res.method == "lifo"
-                            and _res.open_qty == pre_qty):
-                        from ib_trader.engine.lifo_pnl import Lot
+                    if lifo_basis_current(
+                        _res, pre_qty, pre_avg, _time.monotonic(),
+                        _lifo_max_age_s(ctx),
+                    ):
                         pre_lots = [Lot(qty=lot.qty, cost=lot.cost) for lot in _res.lots]
                 break
     except Exception as e:
@@ -1659,6 +1662,16 @@ async def _raise_eth_cap_alert(
         ib_order_id, trade_group.serial_number,
     )
 
+
+
+
+def _lifo_max_age_s(ctx) -> float:
+    """Oldest LIFO basis (seconds) still trusted for P&L display."""
+    try:
+        return float((getattr(ctx, "settings", None) or {}).get(
+            "lifo_basis_max_age_seconds", 180))
+    except (TypeError, ValueError):
+        return 180.0
 
 
 # Order statuses that mean IB has not yet accepted the order. The walker

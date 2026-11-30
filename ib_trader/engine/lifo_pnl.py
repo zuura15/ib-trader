@@ -31,7 +31,7 @@ full round trip sums to IB's realized total.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 _ZERO = Decimal("0")
@@ -75,6 +75,10 @@ class LifoResult:
     history_note: str | None = None
     realized_by_exec: dict[str, Decimal] = field(default_factory=dict)
     lots: list[Lot] = field(default_factory=list)
+    # Stamped by the engine sweep: when this basis was built (monotonic
+    # seconds) and IB's average cost for the position at that moment.
+    computed_at: float | None = None
+    ib_avg_cost: Decimal | None = None
 
     @property
     def open_qty(self) -> Decimal:
@@ -412,3 +416,28 @@ def _dec(v: Any) -> Decimal | None:
         return Decimal(str(v))
     except (ValueError, TypeError, ArithmeticError):
         return None
+
+
+def lifo_basis_current(
+    res: "LifoResult | None", qty, ib_avg_cost, now: float, max_age_s: float,
+) -> bool:
+    """True when a LIFO basis still describes the live IB position.
+
+    Requires the basis to be LIFO, recent (``max_age_s``), and to match
+    IB's current quantity AND average cost. Quantity alone is not enough:
+    a stale basis from an earlier position of the same size (buy 2, sell
+    2, buy 2 again) passed that check and priced closes off long-gone
+    lots (2026-11-29: three MNQ closes shown ~$200 off IB's numbers).
+    """
+    if res is None or res.method != "lifo" or res.computed_at is None:
+        return False
+    if now - res.computed_at > max_age_s:
+        return False
+    try:
+        if Decimal(str(qty)) != res.open_qty:
+            return False
+        if res.ib_avg_cost is None or ib_avg_cost is None:
+            return False
+        return Decimal(str(ib_avg_cost)) == res.ib_avg_cost
+    except (InvalidOperation, ValueError, TypeError):
+        return False
