@@ -1297,6 +1297,7 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
         try:
             # Current-session executions (IB drops pre-Gateway-restart
             # fills, so this snapshot can be short of 24 h).
+            sweep_started = time.monotonic()
             fresh = await ctx.ib.req_recent_executions(24.0)
             # tz-aware server-local "now" — session boundary is computed
             # in this tz (3 PM PT for the operator's Pacific box).
@@ -1382,6 +1383,13 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
                     )
                 except (InvalidOperation, ValueError, TypeError):
                     res.ib_avg_cost = None
+            # A fill that landed while this sweep ran carried the basis
+            # forward (order._carry_lifo_basis); this sweep may predate it,
+            # so keep the carried basis and let the next sweep replace it.
+            for sym, prev in (getattr(ctx, "lifo_basis", None) or {}).items():
+                if prev.carried and (prev.computed_at or 0) > sweep_started:
+                    lifo[sym] = prev
+                    wake.set()
             ctx.lifo_basis = lifo
             for sym, res in lifo.items():
                 state = (res.reason, res.seed_source, res.history_note)

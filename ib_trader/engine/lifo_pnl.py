@@ -79,6 +79,10 @@ class LifoResult:
     # seconds) and IB's average cost for the position at that moment.
     computed_at: float | None = None
     ib_avg_cost: Decimal | None = None
+    # True when the engine rolled the previous basis forward through one of
+    # its own fills (not rebuilt from IB). IB's new average cost isn't
+    # known yet, so only quantity and age are checked.
+    carried: bool = False
 
     @property
     def open_qty(self) -> Decimal:
@@ -428,6 +432,8 @@ def lifo_basis_current(
     a stale basis from an earlier position of the same size (buy 2, sell
     2, buy 2 again) passed that check and priced closes off long-gone
     lots (2026-11-29: three MNQ closes shown ~$200 off IB's numbers).
+    A ``carried`` basis (rolled forward through our own fill before IB's
+    new average cost arrives) is checked on quantity and age only.
     """
     if res is None or res.method != "lifo" or res.computed_at is None:
         return False
@@ -436,6 +442,8 @@ def lifo_basis_current(
     try:
         if Decimal(str(qty)) != res.open_qty:
             return False
+        if res.carried:
+            return True
         if res.ib_avg_cost is None or ib_avg_cost is None:
             return False
         return Decimal(str(ib_avg_cost)) == res.ib_avg_cost

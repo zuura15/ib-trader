@@ -3,6 +3,16 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-11-30
+
+### Fixed
+- **Quick follow-up orders show LIFO P&L, not IB's average cost.** The
+  LIFO basis was only rebuilt by the P&L sweep, seconds after a fill, so an
+  order placed in that gap fell back to IB's average cost (MGCG7 sell 2
+  then buy 1 three seconds later showed -$96.46; LIFO is about +$5). Each
+  futures fill now carries the basis forward through its own lots
+  (`LIFO_BASIS_CARRIED`) until the next sweep replaces it.
+
 ## 2026-11-29
 
 ### Fixed

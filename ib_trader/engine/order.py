@@ -65,6 +65,9 @@ class _OrderContext:
     # ctx.lifo_basis when they add up to ``pre_position_qty``. When set,
     # the console readout matches the close against the newest lots.
     pre_position_lifo_lots: list | None = None
+    # FUT only: ctx.lifo_basis key (IB local symbol) for this contract, so
+    # a fill can carry the basis forward (see _carry_lifo_basis).
+    lifo_key: str | None = None
 
 
 def _session_tif() -> str:
@@ -460,6 +463,7 @@ async def execute_order(
     pre_qty: Decimal | None = None
     pre_avg: Decimal | None = None
     pre_lots: list | None = None
+    lifo_key: str | None = None
     try:
         for _p in (getattr(ctx, "positions_cache", None) or []):
             if _p.get("con_id") == con_id:
@@ -468,11 +472,12 @@ async def execute_order(
                 if _q is not None and _a is not None:
                     pre_qty = Decimal(str(_q))
                     pre_avg = Decimal(str(_a))
-                if (_p.get("sec_type") or "").upper() == "FUT" and pre_qty:
+                if (_p.get("sec_type") or "").upper() == "FUT":
+                    lifo_key = _p.get("local_symbol") or None
+                if lifo_key and pre_qty:
                     import time as _time
                     from ib_trader.engine.lifo_pnl import Lot, lifo_basis_current
-                    _res = (getattr(ctx, "lifo_basis", None) or {}).get(
-                        _p.get("local_symbol") or "")
+                    _res = (getattr(ctx, "lifo_basis", None) or {}).get(lifo_key)
                     if lifo_basis_current(
                         _res, pre_qty, pre_avg, _time.monotonic(),
                         _lifo_max_age_s(ctx),
@@ -502,6 +507,7 @@ async def execute_order(
         pre_position_qty=pre_qty,
         pre_position_avg_cost=pre_avg,
         pre_position_lifo_lots=pre_lots,
+        lifo_key=lifo_key,
     )
 
     logger.info(
@@ -1317,6 +1323,11 @@ async def _execute_mid_order(
                 )
                 # Console-side close P&L for the filled-then-cancelled
                 # subset. Mirrors the gate in _handle_fill / _handle_partial.
+                if final_qty > 0:
+                    _carry_lifo_basis(
+                        ctx, order_ctx, final_qty,
+                        final_avg or Decimal("0"), final_commission,
+                    )
                 if final_qty > 0 and not getattr(cmd, "bot_ref", None):
                     await _emit_console_close_pnl(
                         ctx, order_ctx, final_qty,
@@ -2344,6 +2355,46 @@ async def _record_console_close_pnl(
         )
 
 
+def _carry_lifo_basis(
+    ctx: AppContext, order_ctx: _OrderContext,
+    qty_filled: Decimal, avg_price: Decimal, commission: Decimal,
+) -> None:
+    """Roll the FUT LIFO basis forward through this order's fill.
+
+    The sweep rebuilds ``ctx.lifo_basis`` from IB executions, but only
+    seconds after a fill. An order placed in that gap found no current
+    basis and fell back to IB's average cost (2026-11-30 #10421: sell 2
+    then buy 1 within 3 s showed -$96.46 instead of the LIFO ~+$5). The
+    lots the order started from plus its own fill give the new lots
+    exactly, so store them as a carried basis until the next sweep.
+    """
+    key = order_ctx.lifo_key
+    basis = getattr(ctx, "lifo_basis", None)
+    if not key or qty_filled <= 0 or basis is None:
+        return
+    import time as _time
+    from ib_trader.engine.lifo_pnl import LifoResult, Lot, realize_lifo
+    if not order_ctx.pre_position_lifo_lots:
+        # No trusted starting lots: nothing exact to carry. Drop the old
+        # basis so it can't be mistaken for the new position.
+        basis.pop(key, None)
+        return
+    lots = [Lot(qty=lot.qty, cost=lot.cost)
+            for lot in order_ctx.pre_position_lifo_lots]
+    multiplier = order_ctx.multiplier or Decimal("1")
+    signed = qty_filled if order_ctx.side == "BUY" else -qty_filled
+    realize_lifo(lots, signed, avg_price, commission, multiplier)
+    basis[key] = LifoResult(
+        method="lifo", lots=lots, computed_at=_time.monotonic(), carried=True,
+    )
+    logger.info(
+        '{"event": "LIFO_BASIS_CARRIED", "serial": %d, "symbol": "%s", '
+        '"open_qty": "%s", "open_lots": %d}',
+        order_ctx.trade_serial, key,
+        sum((lot.qty for lot in lots), Decimal("0")), len(lots),
+    )
+
+
 async def _emit_console_close_pnl(
     ctx: AppContext, order_ctx: _OrderContext,
     qty_filled: Decimal, avg_price: Decimal, commission: Decimal,
@@ -2513,6 +2564,7 @@ async def _handle_fill(
     #
     # Bot orders carry ``bot_ref`` and skip this — they have their own
     # emit path via strategy actions.
+    _carry_lifo_basis(ctx, order_ctx, qty_filled, avg_price, commission)
     if not getattr(cmd, "bot_ref", None):
         await _emit_console_close_pnl(
             ctx, order_ctx, qty_filled, avg_price, commission,
@@ -3050,6 +3102,8 @@ async def _handle_partial(
     # console orders only \u2014 bot orders carry bot_ref and have their own
     # exit-pnl path. Was missing here, so a 3/5 partial that closed a
     # short still printed only Commission and no P&L line.
+    if final_qty > 0:
+        _carry_lifo_basis(ctx, order_ctx, final_qty, effective_avg, commission)
     if final_qty > 0 and not getattr(cmd, "bot_ref", None):
         await _emit_console_close_pnl(
             ctx, order_ctx, final_qty, effective_avg, commission,
