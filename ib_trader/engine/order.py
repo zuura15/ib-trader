@@ -1688,6 +1688,29 @@ def _lifo_max_age_s(ctx) -> float:
 # Order statuses that mean IB has not yet accepted the order. The walker
 # holds (no amend, no price step) while the order is in one of these.
 _UNACKED_ORDER_STATUSES = frozenset({"PendingSubmit", "ApiPending", "ValidationError"})
+# While IB still hasn't accepted an order, repeat the console notice this often.
+_ACK_NOTICE_REPEAT_S = 15.0
+
+
+def _ack_notice_after_s(ctx) -> float:
+    """Seconds without IB's ack before the console says IB is the holdup."""
+    try:
+        return float((getattr(ctx, "settings", None) or {}).get(
+            "order_ack_notice_seconds", 5))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def _emit_ack_notice(ctx, symbol: str, ib_order_id: str, text: str,
+                     event: str, severity) -> None:
+    """Console line about IB's acceptance of a working order."""
+    router = getattr(ctx, "router", None)
+    if router is not None:
+        router.emit(text, pane=OutputPane.COMMAND, severity=severity, event=event)
+    logger.info(
+        '{"event": "%s", "ib_order_id": "%s", "symbol": "%s", "message": "%s"}',
+        event, ib_order_id, symbol, text,
+    )
 
 async def _walk_limit_aggressive(
     ctx: AppContext, con_id: int, ib_order_id: str, symbol: str, side: str,
@@ -1734,6 +1757,12 @@ async def _walk_limit_aggressive(
     track = ctx.tracker.get(ib_order_id)
     last_sent = trigger_price
     unacked_logged = False
+    # IB-side acceptance delay (2026-12-02 #10638: IB held a MYMZ6 sell in
+    # PendingSubmit for 87 s). Tell the operator the wait is IB's.
+    ack_notice_after = _ack_notice_after_s(ctx)
+    unacked_since: float | None = None
+    next_ack_notice = 0.0
+    ack_notified = False
 
     redis = getattr(ctx, "redis", None)
     state_store = None
@@ -1776,6 +1805,32 @@ async def _walk_limit_aggressive(
         if st.get("status") in ("Cancelled", "Inactive"):
             return {"status": "cancelled", "hit_cap": False,
                     "last_sent_price": last_sent}
+
+        _now = loop.time()
+        if (st.get("status") or "") in _UNACKED_ORDER_STATUSES:
+            if unacked_since is None:
+                unacked_since = _now
+                next_ack_notice = _now + ack_notice_after
+            elif _now >= next_ack_notice:
+                _emit_ack_notice(
+                    ctx, symbol, ib_order_id,
+                    f"  \u23f3 IB hasn't accepted the order yet "
+                    f"({_now - unacked_since:.0f}s, status {st.get('status')}) "
+                    f"\u2014 waiting on IB, not the market",
+                    "ORDER_ACK_SLOW", OutputSeverity.WARNING,
+                )
+                ack_notified = True
+                next_ack_notice = _now + _ACK_NOTICE_REPEAT_S
+        elif unacked_since is not None:
+            if ack_notified:
+                _emit_ack_notice(
+                    ctx, symbol, ib_order_id,
+                    f"  IB accepted the order after {_now - unacked_since:.0f}s "
+                    f"\u2014 working it now",
+                    "ORDER_ACK_RECEIVED", OutputSeverity.INFO,
+                )
+            unacked_since = None
+            ack_notified = False
 
         # Sleep either until the next interval tick or the deadline,
         # whichever is sooner. Wake immediately on a fill/cancel event.

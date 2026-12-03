@@ -3,6 +3,16 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-02
+
+### Added
+- **Console says when IB is slow to accept an order.** If IB hasn't
+  accepted a working smart-market order after `order_ack_notice_seconds`
+  (default 5), the console shows "IB hasn't accepted the order yet (Ns)
+  — waiting on IB, not the market", repeats every 15 s, and confirms when
+  IB accepts it. On 2026-12-02 IB held a MYMZ6 sell in PendingSubmit for
+  87 s with no console output, which looked like a hang.
+
 ## 2026-11-30
 
 ### Fixed

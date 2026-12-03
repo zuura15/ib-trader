@@ -117,3 +117,47 @@ async def test_amend_order_skips_validation_error_order(monkeypatch):
     await client.amend_order("196507", Decimal("27046.75"))
     ib.placeOrder.assert_not_called()
     assert trade.order.lmtPrice == 27047.0
+
+
+# ---------------------------------------------------------------------------
+# Console notice when IB is slow to accept (2026-12-02 #10638, 87 s)
+# ---------------------------------------------------------------------------
+
+def _with_router(ctx, notice_after):
+    msgs: list[tuple[str, str]] = []
+    ctx.router = SimpleNamespace(
+        emit=lambda text, **kw: msgs.append((kw.get("event"), text)))
+    ctx.settings = {"order_ack_notice_seconds": notice_after}
+    return msgs
+
+
+@pytest.mark.asyncio
+async def test_slow_ack_tells_operator_then_confirms_acceptance():
+    ctx, _ = _ctx(["PendingSubmit"] * 20 + ["Submitted"],
+                  bid=Decimal("51162"), ask=Decimal("51164"), fill_after=25)
+    msgs = _with_router(ctx, notice_after=0)
+    await _walk_limit_aggressive(
+        ctx, con_id=1, ib_order_id="1", symbol="MYMZ6", side="SELL",
+        trigger_price=Decimal("51163"), interval_seconds=0.001,
+        total_duration_seconds=None, floor_price=None,
+        target_qty=Decimal("1"), tick_size=Decimal("1"),
+    )
+    events = [e for e, _ in msgs]
+    # One notice (the repeat interval is 15 s), then one acceptance line.
+    assert events == ["ORDER_ACK_SLOW", "ORDER_ACK_RECEIVED"]
+    assert "waiting on IB" in msgs[0][1]
+    assert "PendingSubmit" in msgs[0][1]
+
+
+@pytest.mark.asyncio
+async def test_normal_ack_is_silent():
+    ctx, _ = _ctx(["ValidationError", "Submitted"],
+                  bid=Decimal("51162"), ask=Decimal("51164"), fill_after=10)
+    msgs = _with_router(ctx, notice_after=5)
+    await _walk_limit_aggressive(
+        ctx, con_id=1, ib_order_id="1", symbol="MYMZ6", side="SELL",
+        trigger_price=Decimal("51163"), interval_seconds=0.001,
+        total_duration_seconds=None, floor_price=None,
+        target_qty=Decimal("1"), tick_size=Decimal("1"),
+    )
+    assert msgs == []

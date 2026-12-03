@@ -60,6 +60,8 @@ direction_jev_model: jev-latest
 #      raises a CATASTROPHIC alert (EXIT_PRICE_CAP_REACHED) when the cap is hit,
 #      and leaves the order resting at the cap for human intervention.
 smart_market_reprice_interval_ms: 100
+# Console notice when IB hasn't accepted a working order after this long (s).
+order_ack_notice_seconds: 5
 smart_market_rth_duration_seconds: 10
 smart_market_eth_max_slippage_pct: 0.005
 # How long a bot stays in "stoic mode" (ignoring all non-order events)
