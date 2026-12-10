@@ -127,9 +127,10 @@ futures_watchdog_reconnect_cooldown_seconds: 1800
 cache_ttl_seconds: 86400
 redis_url: "redis://localhost:6379/0"
 engine_internal_port: 8081
-# ib-api browser session cookie lifetime (days). The access key itself is
-# API_SECRET_KEY in .env; see ib_trader/api/auth.py.
-api_auth_cookie_days: 30
+# ib-api browser session: signs out after this many days WITHOUT use (each
+# request renews the cookie). The access key itself is API_SECRET_KEY in
+# .env; see ib_trader/api/auth.py.
+api_auth_cookie_days: 15
 # Startup reconcile: max seconds to wait for the IB open-orders
 # snapshot before reconciling degraded (empty snapshot + WARNING; the
 # sanity loop catches up once IB answers). Guards against the

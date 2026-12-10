@@ -10,7 +10,9 @@ The key lives in ``.env`` as ``API_SECRET_KEY``. Two ways to present it:
   ``fetch``, WebSocket and EventSource request without app code. The
   cookie holds an HMAC derived from the key, never the key itself, and is
   ``SameSite=Strict`` so other sites can't ride it (CSRF / cross-site
-  WebSocket hijacking).
+  WebSocket hijacking). The cookie's lifetime slides: every request it
+  authenticates re-issues it, so it expires only after
+  ``api_auth_cookie_days`` without use.
 
 Protected: everything under ``/api/`` (except the three auth endpoints),
 ``/ws``, and the OpenAPI docs. The SPA shell and its static assets stay
@@ -112,6 +114,27 @@ def credential_status(scope: Scope, api_key: str) -> str:
     return "missing"
 
 
+def _has_session_cookie(scope: Scope, api_key: str) -> bool:
+    """True when the request authenticates by a valid session cookie (no bearer)."""
+    return not _header(scope, b"authorization") and credential_status(scope, api_key) == "ok"
+
+
+def session_cookie_header(api_key: str, max_age: int, secure: bool) -> bytes:
+    """``Set-Cookie`` value for the browser session (same attributes as login)."""
+    value = (
+        f"{SESSION_COOKIE}={session_token(api_key)}; HttpOnly; Max-Age={max_age}; "
+        f"Path=/; SameSite=strict"
+    )
+    if secure:
+        value += "; Secure"
+    return value.encode("latin-1")
+
+
+# Paths whose responses renew a valid session cookie, beyond the protected
+# ones: the SPA checks /session on load. Logout is excluded — it clears it.
+_RENEW_PUBLIC_PATHS = frozenset({"/api/auth/session"})
+
+
 def _client_host(scope: Scope) -> str:
     client = scope.get("client")
     return client[0] if client else "?"
@@ -124,12 +147,37 @@ class APIKeyMiddleware:
     scopes entirely, so ``/ws`` was never checked.
     """
 
-    def __init__(self, app: ASGIApp, api_key: str):
+    def __init__(self, app: ASGIApp, api_key: str, cookie_max_age: int = 30 * 86400):
         self.app = app
         self.api_key = api_key
+        self.cookie_max_age = cookie_max_age
+
+    def _renewing(self, scope: Scope, send: Send) -> Send:
+        """Wrap ``send`` to re-issue the session cookie on the response."""
+        header = session_cookie_header(
+            self.api_key, self.cookie_max_age, scope.get("scheme") == "https",
+        )
+
+        async def _send(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                cookie_prefix = f"{SESSION_COOKIE}=".encode()
+                if not any(k.lower() == b"set-cookie" and v.startswith(cookie_prefix)
+                           for k, v in headers):
+                    headers.append((b"set-cookie", header))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        return _send
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not is_protected_path(scope["path"]):
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        if not is_protected_path(scope["path"]):
+            if (scope["type"] == "http" and scope["path"] in _RENEW_PUBLIC_PATHS
+                    and _has_session_cookie(scope, self.api_key)):
+                send = self._renewing(scope, send)
             await self.app(scope, receive, send)
             return
         # CORS preflight carries no credentials by design.
@@ -139,6 +187,8 @@ class APIKeyMiddleware:
 
         status = credential_status(scope, self.api_key)
         if status == "ok":
+            if scope["type"] == "http" and _has_session_cookie(scope, self.api_key):
+                send = self._renewing(scope, send)
             await self.app(scope, receive, send)
             return
 

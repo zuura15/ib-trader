@@ -193,3 +193,39 @@ class TestAuthDisabled:
                 }
         finally:
             api_deps._session_factory = None
+
+
+class TestSlidingSession:
+    """The session cookie renews on use; it expires only after idle days."""
+
+    def test_cookie_request_renews_cookie(self, client):
+        client.post("/api/auth/login", json={"key": KEY})
+        resp = client.get("/api/status")
+        assert resp.status_code == 200
+        set_cookie = resp.headers["set-cookie"]
+        assert f"{auth.SESSION_COOKIE}={auth.session_token(KEY)}" in set_cookie
+        assert "Max-Age=3600" in set_cookie
+        assert "HttpOnly" in set_cookie and "SameSite=strict" in set_cookie
+        assert KEY not in set_cookie
+
+    def test_session_check_on_page_load_renews(self, client):
+        client.post("/api/auth/login", json={"key": KEY})
+        resp = client.get("/api/auth/session")
+        assert resp.json()["authenticated"]
+        assert "Max-Age=3600" in resp.headers["set-cookie"]
+
+    def test_bearer_requests_get_no_cookie(self, client):
+        assert "set-cookie" not in client.get("/api/status", headers=BEARER).headers
+
+    def test_unauthenticated_and_forged_get_no_cookie(self, client):
+        assert "set-cookie" not in client.get("/api/auth/session").headers
+        client.cookies.set(auth.SESSION_COOKIE, "0" * 64)
+        resp = client.get("/api/status")
+        assert resp.status_code == 401
+        assert "set-cookie" not in resp.headers
+
+    def test_logout_still_clears(self, client):
+        client.post("/api/auth/login", json={"key": KEY})
+        resp = client.post("/api/auth/logout")
+        assert 'Max-Age=0' in resp.headers["set-cookie"] or "expires" in resp.headers["set-cookie"].lower()
+        assert client.get("/api/status").status_code == 401

@@ -184,7 +184,9 @@ def create_app(
     # Auth must sit inside CORS (add_middleware prepends, so CORS, added
     # next, runs first) so preflights and 401s still carry CORS headers.
     if api_key:
-        app.add_middleware(APIKeyMiddleware, api_key=api_key)
+        app.add_middleware(
+            APIKeyMiddleware, api_key=api_key, cookie_max_age=auth_cookie_max_age,
+        )
 
     app.add_middleware(
         CORSMiddleware,

@@ -51,7 +51,7 @@ def main(db: str, env: str, settings_path: str, host: str, port: int):
         logger.error('{"event": "API_AUTH_KEY_INVALID", "error": "%s"}', exc)
         print(f"[API] REFUSING TO START: {exc}")
         raise SystemExit(2) from exc
-    cookie_days = int(settings.get("api_auth_cookie_days", 30))
+    cookie_days = int(settings.get("api_auth_cookie_days", 15))
 
     # Check DB permissions
     if Path(db).exists():

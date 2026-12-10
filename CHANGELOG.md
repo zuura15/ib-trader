@@ -3,6 +3,15 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-10
+
+### Changed
+- **Browser sign-in now lasts until 15 days of non-use.** The session cookie
+  was a fixed 30 days from sign-in, so the web client asked for the access
+  key again every month even in daily use. Every authenticated request now
+  re-issues the cookie, and `api_auth_cookie_days` (now 15) counts idle
+  days. Bearer-key clients (Burrow, scripts) are unaffected.
+
 ## 2026-12-02
 
 ### Added
