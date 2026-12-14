@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { useStore } from '../../data/store';
+import { useStore, type ChartTarget } from '../../data/store';
 import { formatPrice, formatCurrency, pnlClass, formatIbPasteSymbol } from '../../utils/format';
 import { PanelShell } from '../../components/PanelShell';
 import { useVisibilityWake } from '../../hooks/useVisibilityWake';
+import { canAddChartTab } from '../../layout/chartTabs';
+import { AddChartMenu, type AddChartMenuState } from '../../components/AddChartMenu';
 
 function LiveIndicator({ connected }: { connected: boolean }) {
   return (
@@ -114,6 +116,13 @@ function publishChartPnl(rows: BrokerPosition[]): void {
   useStore.getState().setChartPnl(map);
 }
 
+/** Chart target for a position row — same as a left-click selects. */
+function positionTarget(pos: BrokerPosition): ChartTarget {
+  const st = (pos.sec_type || 'STK').toUpperCase();
+  const secType = (st === 'STK' || st === 'FUT' || st === 'OPT') ? st : 'STK';
+  return { symbol: pos.symbol, secType, conId: pos.con_id ?? null };
+}
+
 function sortPositions(positions: BrokerPosition[], key: SortKey, dir: SortDir): BrokerPosition[] {
   const sorted = [...positions];
   const mult = dir === 'asc' ? 1 : -1;
@@ -223,6 +232,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
   const [showOther, setShowOther] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('symbol');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [menu, setMenu] = useState<AddChartMenuState | null>(null);
 
   // Lifted reopen handle — visibility-wake calls it on tab return.
   const wakeRef = useRef<() => void>(() => {});
@@ -401,13 +411,15 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
                   data-testid={`position-row-${pos.symbol}`}
                   data-symbol={pos.symbol}
                   data-qty={qty}
-                  onClick={() => {
-                    const st = (pos.sec_type || 'STK').toUpperCase();
-                    const secType = (st === 'STK' || st === 'FUT' || st === 'OPT') ? st : 'STK';
-                    setSelectedChartTarget({
-                      symbol: pos.symbol,
-                      secType: secType as 'STK' | 'FUT' | 'OPT',
-                      conId: pos.con_id ?? null,
+                  onClick={() => setSelectedChartTarget(positionTarget(pos))}
+                  onContextMenu={(e) => {
+                    // Desktop workstation only (movable tabs); elsewhere
+                    // keep the browser's own menu.
+                    if (!canAddChartTab()) return;
+                    e.preventDefault();
+                    setMenu({
+                      x: e.clientX, y: e.clientY,
+                      target: positionTarget(pos), label: formatIbPasteSymbol(pos),
                     });
                   }}
                   style={{
@@ -486,6 +498,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
           )}
         </table>
       </div>
+      {menu && <AddChartMenu {...menu} onClose={() => setMenu(null)} />}
     </PanelShell>
   );
 }

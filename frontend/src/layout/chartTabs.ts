@@ -38,8 +38,10 @@ function sameTarget(a: Partial<ChartTarget> | undefined, b: ChartTarget): boolea
 
 export type AddChartResult = 'added' | 'exists' | 'no-tabset';
 
-/** Add (or, if already pinned, select) a chart tab for ``target``. */
-export function addChartTab(model: Model, target: ChartTarget): AddChartResult {
+/** Add (or, if already pinned, select) a chart tab for ``target``.
+ *  ``label`` names the tab (e.g. ``MYMM7`` for a futures position whose
+ *  target symbol is only the root); defaults to ``target.symbol``. */
+export function addChartTab(model: Model, target: ChartTarget, label: string = target.symbol): AddChartResult {
   let existingId: string | null = null;
   const boxes: TabsetBox[] = [];
   let lastTabsetId: string | null = null;
@@ -65,10 +67,10 @@ export function addChartTab(model: Model, target: ChartTarget): AddChartResult {
   model.doAction(Actions.addNode(
     {
       type: 'tab',
-      name: target.symbol,
+      name: label,
       component: PINNED_CHART_COMPONENT,
       enableClose: true,
-      config: { target },
+      config: { target, label },
     },
     tabsetId, DockLocation.CENTER, -1, false,
   ));
@@ -88,6 +90,6 @@ export function canAddChartTab(): boolean {
   return activeModel != null;
 }
 
-export function addChartTabToActiveLayout(target: ChartTarget): AddChartResult {
-  return activeModel ? addChartTab(activeModel, target) : 'no-tabset';
+export function addChartTabToActiveLayout(target: ChartTarget, label?: string): AddChartResult {
+  return activeModel ? addChartTab(activeModel, target, label) : 'no-tabset';
 }

@@ -6,6 +6,9 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 ## 2026-12-14
 
 ### Added
+- **Right-click a position → "Add chart".** Same menu as the watchlist;
+  the pinned tab charts that exact contract (by conId) and is labelled with
+  its IB-paste symbol (e.g. ``MYMM7``). The menu is now a shared component.
 - **Right-click a watchlist ticker → "Add chart".** Adds a chart tab pinned
   to that symbol in the bottom-right panel, behind the existing tabs (not
   selected). It can be dragged anywhere and closed with its ×, and the

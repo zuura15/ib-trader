@@ -1,63 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useStore, type ChartTarget } from '../../data/store';
 import { PanelShell } from '../../components/PanelShell';
 import { WatchlistConfig } from './WatchlistConfig';
-import { addChartTabToActiveLayout, canAddChartTab } from '../../layout/chartTabs';
+import { canAddChartTab } from '../../layout/chartTabs';
+import { AddChartMenu, type AddChartMenuState } from '../../components/AddChartMenu';
 
 /** Chart target for a watchlist row — same as a left-click selects
  *  (the API auto-routes futures localSymbols like ``MYMM7``). */
 function rowTarget(symbol: string): ChartTarget {
   return { symbol, secType: 'STK', conId: null };
-}
-
-/** Right-click menu on a watchlist row. Closes on outside click, Esc,
- *  scroll or resize. */
-function RowMenu({ x, y, symbol, onClose }: {
-  x: number; y: number; symbol: string; onClose: () => void;
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onClose);
-    window.addEventListener('resize', onClose);
-    window.addEventListener('scroll', onClose, true);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onClose);
-      window.removeEventListener('resize', onClose);
-      window.removeEventListener('scroll', onClose, true);
-    };
-  }, [onClose]);
-  // Keep the menu on screen near the right/bottom edges.
-  const left = Math.min(x, window.innerWidth - 180);
-  const top = Math.min(y, window.innerHeight - 40);
-  return (
-    <div
-      role="menu"
-      onMouseDown={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed', left, top, zIndex: 10000, minWidth: 160,
-        background: 'var(--panel-bg, #fff)', color: 'var(--text-primary)',
-        border: '1px solid var(--border-default)', borderRadius: 4,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.15)', padding: 3, fontSize: 12,
-      }}
-    >
-      <button
-        role="menuitem"
-        autoFocus
-        onClick={() => { addChartTabToActiveLayout(rowTarget(symbol)); onClose(); }}
-        style={{
-          display: 'block', width: '100%', textAlign: 'left',
-          background: 'transparent', border: 'none', color: 'inherit',
-          padding: '5px 10px', borderRadius: 3, cursor: 'pointer', font: 'inherit',
-        }}
-        onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--row-selected-bg, var(--badge-blue-bg))'; }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-      >
-        Add {symbol} chart
-      </button>
-    </div>
-  );
 }
 
 function fmtVol(v: string | null): string {
@@ -89,7 +40,7 @@ export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
   const selectedChartTarget = useStore((s) => s.selectedChartTarget);
   const setSelectedChartTarget = useStore((s) => s.setSelectedChartTarget);
   const [configOpen, setConfigOpen] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number; symbol: string } | null>(null);
+  const [menu, setMenu] = useState<AddChartMenuState | null>(null);
 
   return (
     <PanelShell title="Watchlist" accent="green" right={
@@ -148,7 +99,7 @@ export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
                     // elsewhere keep the browser's own menu.
                     if (!canAddChartTab()) return;
                     e.preventDefault();
-                    setMenu({ x: e.clientX, y: e.clientY, symbol: item.symbol });
+                    setMenu({ x: e.clientX, y: e.clientY, target: rowTarget(item.symbol), label: item.symbol });
                   }}
                   style={{
                     cursor: 'pointer',
@@ -198,7 +149,7 @@ export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
         )}
       </div>
       <WatchlistConfig open={configOpen} onClose={() => setConfigOpen(false)} />
-      {menu && <RowMenu {...menu} onClose={() => setMenu(null)} />}
+      {menu && <AddChartMenu {...menu} onClose={() => setMenu(null)} />}
     </PanelShell>
   );
 }

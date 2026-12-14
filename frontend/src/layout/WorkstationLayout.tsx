@@ -383,9 +383,11 @@ export function WorkstationLayout() {
           // Label chart tabs with the actual contract symbol (overrides
           // the persisted tab name; falls back to it until the map loads).
           if (node.getComponent() === 'chart') {
-            // Pinned chart (watchlist → Add chart): label with its symbol.
-            const t = (node.getConfig() as { target?: { symbol?: string } } | undefined)?.target;
-            if (t?.symbol) rv.content = t.symbol;
+            // Pinned chart (right-click → Add chart): label with its
+            // contract (``label``, e.g. MYMM7), else the target symbol.
+            const c = node.getConfig() as { label?: string; target?: { symbol?: string } } | undefined;
+            const name = c?.label ?? c?.target?.symbol;
+            if (name) rv.content = name;
             return;
           }
           if (node.getComponent() !== 'chart-bot') return;
