@@ -7,8 +7,14 @@ import { useStore } from '../../data/store';
 import { pnlBasisTooltip, type ChartPnlRollupEntry } from '../../api/client';
 
 interface Props {
-  /** Trader-layout slot 1..4. Bound to bot id ``chart-bot-<slot>``. */
-  slot: number;
+  /** Trader-layout slot. Bound to bot id ``chart-bot-<slot>``; ignored
+   *  when ``fixed`` is set. */
+  slot?: number;
+  /** Pinned chart (watchlist / positions right-click → Add chart): chart
+   *  this symbol directly, with no chart-bot behind it. ``symbol`` is
+   *  the IB-paste form (``MESZ6`` for futures) — the same key the
+   *  console, positions P&L map and P&L rollup use. */
+  fixed?: { symbol: string; secType: ChartTarget['secType'] };
   /** Compact chrome for the mobile two-chart view: B/S/C button labels,
    *  larger touch targets, and no per-pane realized-P&L strip (that
    *  figure lives once in the mobile header). Defaults to the full
@@ -39,19 +45,22 @@ function fmtUsd(v: number, compact?: boolean): string {
   return `${v >= 0 ? '+$' : '-$'}${txt}`;
 }
 
-const QTY_STORAGE_KEY = (slot: number) => `ib-chart-qty-${slot}`;
-const TF_STORAGE_KEY = (slot: number) => `ib-chart-tf-${slot}`;
+// Per-pane storage key: the slot number for chart-bot panes,
+// ``pin-<SYMBOL>`` for pinned charts.
+type PaneKey = number | string;
+const QTY_STORAGE_KEY = (key: PaneKey) => `ib-chart-qty-${key}`;
+const TF_STORAGE_KEY = (key: PaneKey) => `ib-chart-tf-${key}`;
 
-function loadTimeframe(slot: number): ChartTimeframe {
+function loadTimeframe(key: PaneKey): ChartTimeframe {
   try {
-    const raw = localStorage.getItem(TF_STORAGE_KEY(slot));
+    const raw = localStorage.getItem(TF_STORAGE_KEY(key));
     return isChartTimeframe(raw) ? raw : '1m';
   } catch { return '1m'; }
 }
 
-function loadQty(slot: number): number {
+function loadQty(key: PaneKey): number {
   try {
-    const raw = localStorage.getItem(QTY_STORAGE_KEY(slot));
+    const raw = localStorage.getItem(QTY_STORAGE_KEY(key));
     if (!raw) return 1;
     const n = Number(raw);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
@@ -76,15 +85,19 @@ function loadQty(slot: number): number {
  * ``sell N <sym> market`` for the inverse side at the held qty. Button
  * is disabled when no position is held.
  */
-export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
-  const botId = botIdForSlot(slot);
+export function ChartBotPane({ slot = 1, fixed, compact = false, headerLeading }: Props) {
+  const fixedSymbol = fixed?.symbol ?? null;
+  // Pinned charts have no bot: empty id skips the bot WS subscription
+  // and the bot-trades poll inside BotChart.
+  const botId = fixedSymbol ? '' : botIdForSlot(slot);
+  const paneKey: PaneKey = fixedSymbol ? `pin-${fixedSymbol}` : slot;
   const [bot, setBot] = useState<BotApiShape | null>(null);
   const [botFetchError, setBotFetchError] = useState<string | null>(null);
-  const [qty, setQty] = useState<number>(() => loadQty(slot));
-  const [timeframe, setTimeframe] = useState<ChartTimeframe>(() => loadTimeframe(slot));
+  const [qty, setQty] = useState<number>(() => loadQty(paneKey));
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>(() => loadTimeframe(paneKey));
   const changeTimeframe = (tf: ChartTimeframe) => {
     setTimeframe(tf);
-    try { localStorage.setItem(TF_STORAGE_KEY(slot), tf); } catch { /* storage blocked — session-only */ }
+    try { localStorage.setItem(TF_STORAGE_KEY(paneKey), tf); } catch { /* storage blocked — session-only */ }
   };
   const [pendingAction, setPendingAction] = useState<
     'buy' | 'sell' | 'close' | null
@@ -121,6 +134,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
   // symbol / sec-type change replaces ``bot`` — the chart remounts on
   // symbol, so unrelated field churn must not touch it.
   useEffect(() => {
+    if (!botId) return;  // pinned chart — symbol comes from ``fixed``
     let cancelled = false;
     const load = async () => {
       try {
@@ -158,18 +172,19 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
   // size across reloads. ``ib-chart-qty-1`` / ``-3`` / ``-4`` —
   // independent per slot.
   useEffect(() => {
-    try { localStorage.setItem(QTY_STORAGE_KEY(slot), String(qty)); }
+    try { localStorage.setItem(QTY_STORAGE_KEY(paneKey), String(qty)); }
     catch { /* quota — ignore */ }
-  }, [qty, slot]);
+  }, [qty, paneKey]);
 
-  const symbol = (() => {
+  const symbol = fixedSymbol ?? (() => {
     if (!bot) return null;
     try {
       const arr = bot.symbols_json ? JSON.parse(bot.symbols_json) : [];
       return Array.isArray(arr) && arr.length > 0 ? String(arr[0]) : null;
     } catch { return null; }
   })();
-  const secType = (bot?.sec_type ?? 'STK').toUpperCase() as ChartTarget['secType'];
+  const secType = fixed?.secType
+    ?? (bot?.sec_type ?? 'STK').toUpperCase() as ChartTarget['secType'];
 
   // Held position for THIS exact contract (map is keyed by localSymbol
   // on the publisher side, so a plain lookup is the whole match —
@@ -375,7 +390,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
               letterSpacing: '0.05em',
               color: livePnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)',
             }}
-            data-testid={`chart-live-pnl-${slot}`}
+            data-testid={`chart-live-pnl-${paneKey}`}
           >
             {fmtUsd(livePnl, compact)}
           </span>
@@ -405,7 +420,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
               letterSpacing: '0.03em',
               color: 'var(--text-muted)',
             }}
-            data-testid={`chart-status-${slot}`}
+            data-testid={`chart-status-${paneKey}`}
           >
             {statusMsg}
           </span>
@@ -434,7 +449,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
           background: 'var(--header-bg)',
           flexShrink: 0,
         }}
-        data-testid={`chart-trade-strip-${slot}`}
+        data-testid={`chart-trade-strip-${paneKey}`}
       >
         {/* Left: realized P&L — TODAY (since the futures session open,
             FUT only) and 24H. Both IB-authoritative and account-wide,
@@ -523,7 +538,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
               fontFamily: 'ui-monospace, monospace',
               fontSize: 12,
             }}
-            data-testid={`chart-qty-${slot}`}
+            data-testid={`chart-qty-${paneKey}`}
           />
           <button
             onClick={onBuy}
@@ -538,7 +553,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
               opacity: pendingAction && pendingAction !== 'buy' ? 0.5 : 1,
               fontFamily: 'ui-monospace, monospace',
             }}
-            data-testid={`chart-buy-${slot}`}
+            data-testid={`chart-buy-${paneKey}`}
           >
             {compact ? 'B' : 'BUY'}
           </button>
@@ -555,7 +570,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
               opacity: pendingAction && pendingAction !== 'sell' ? 0.5 : 1,
               fontFamily: 'ui-monospace, monospace',
             }}
-            data-testid={`chart-sell-${slot}`}
+            data-testid={`chart-sell-${paneKey}`}
           >
             {compact ? 'S' : 'SELL'}
           </button>
@@ -574,7 +589,7 @@ export function ChartBotPane({ slot, compact = false, headerLeading }: Props) {
                   ? 0.5 : 1,
               fontFamily: 'ui-monospace, monospace',
             }}
-            data-testid={`chart-close-${slot}`}
+            data-testid={`chart-close-${paneKey}`}
           >
             {compact ? 'C' : 'CLOSE'}
           </button>

@@ -5,6 +5,14 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
 ## 2026-12-14
 
+### Changed
+- **Pinned charts use the standard chart pane.** Charts added from the
+  watchlist / positions right-click now render like the chart-bot tabs
+  (timeframes, header price, open-order dot, Today/24h P&L, qty +
+  BUY/SELL/CLOSE, click-to-close price strip) instead of the legacy
+  S/R-line chart. They have no bot behind them; qty and timeframe are
+  remembered per symbol.
+
 ### Added
 - **Right-click a position → "Add chart".** Same menu as the watchlist;
   the pinned tab charts that exact contract (by conId) and is labelled with

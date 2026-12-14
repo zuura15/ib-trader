@@ -57,9 +57,21 @@ function buildComponent(node: TabNode): ReactElement {
     case 'watchlist':
       return <WatchlistPanel compact={config.compact} />;
     case 'chart':
-      // ``config.target`` set → pinned to that symbol (watchlist → Add
-      // chart); otherwise follows the cross-pane chart selection.
-      return <ChartPane fixedTarget={config.target} />;
+      // ``config.target`` set → pinned chart (watchlist / positions →
+      // Add chart), rendered as the standard chart pane (same chrome as
+      // the chart-bot tabs). ``label`` is the IB-paste symbol
+      // (``MESZ6``); older watchlist pins only carry ``target.symbol``.
+      // No target → the legacy chart that follows the cross-pane
+      // selection.
+      if (config.target) {
+        return (
+          <ChartBotPane fixed={{
+            symbol: config.label ?? config.target.symbol,
+            secType: config.target.secType,
+          }} />
+        );
+      }
+      return <ChartPane />;
     case 'stacked-charts':
       return <StackedChartsPane />;
     case 'chart-bot':
