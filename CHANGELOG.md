@@ -3,6 +3,16 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-14
+
+### Added
+- **Right-click a watchlist ticker → "Add chart".** Adds a chart tab pinned
+  to that symbol in the bottom-right panel, behind the existing tabs (not
+  selected). It can be dragged anywhere and closed with its ×, and the
+  layout remembers it. Adding a symbol that's already pinned just brings
+  its tab forward. Desktop workstation only; the phone layout keeps the
+  browser's own menu.
+
 ## 2026-12-10
 
 ### Changed

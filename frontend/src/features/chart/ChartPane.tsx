@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PanelShell } from '../../components/PanelShell';
-import { useStore } from '../../data/store';
+import { useStore, type ChartTarget } from '../../data/store';
 import { SymbolChart, type SymbolChartHandle } from './SymbolChart';
 import { BAR_SECONDS, VISIBLE_MINUTES } from './chartUtils';
 import { setUserSetting, useUserSetting } from '../../data/userSettings';
@@ -40,8 +40,9 @@ export function BarCloseCountdown() {
   );
 }
 
-export function ChartPane() {
-  const target = useStore((s) => s.selectedChartTarget);
+export function ChartPane({ fixedTarget }: { fixedTarget?: ChartTarget } = {}) {
+  const selectedTarget = useStore((s) => s.selectedChartTarget);
+  const target = fixedTarget ?? selectedTarget;
   const chartRef = useRef<SymbolChartHandle>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

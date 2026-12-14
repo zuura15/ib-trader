@@ -57,7 +57,9 @@ function buildComponent(node: TabNode): ReactElement {
     case 'watchlist':
       return <WatchlistPanel compact={config.compact} />;
     case 'chart':
-      return <ChartPane />;
+      // ``config.target`` set → pinned to that symbol (watchlist → Add
+      // chart); otherwise follows the cross-pane chart selection.
+      return <ChartPane fixedTarget={config.target} />;
     case 'stacked-charts':
       return <StackedChartsPane />;
     case 'chart-bot':

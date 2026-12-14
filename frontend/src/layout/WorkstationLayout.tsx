@@ -1,8 +1,9 @@
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useEffect } from 'react';
 import { Layout, Model, Actions, type TabNode, type ITabRenderValues } from 'flexlayout-react';
 import { useStore } from '../data/store';
 import { useChartBotSymbols } from '../data/useChartBotSymbols';
 import { componentFactory } from './ComponentFactory';
+import { registerLayoutModel } from './chartTabs';
 import { variantA, variantB, variantC, variantD, variantT } from './variants';
 import type { LayoutVariant } from '../types';
 
@@ -352,6 +353,12 @@ export function WorkstationLayout() {
 
   const model = getModel(activeVariant);
 
+  // Let panes (watchlist right-click → Add chart) add tabs to this model.
+  useEffect(() => {
+    registerLayoutModel(model);
+    return () => registerLayoutModel(null);
+  }, [model]);
+
   const onModelChange = useCallback((m: Model) => {
     try {
       localStorage.setItem(STORAGE_PREFIX + activeVariant, JSON.stringify(m.toJson()));
@@ -375,6 +382,12 @@ export function WorkstationLayout() {
         onRenderTab={(node: TabNode, rv: ITabRenderValues) => {
           // Label chart tabs with the actual contract symbol (overrides
           // the persisted tab name; falls back to it until the map loads).
+          if (node.getComponent() === 'chart') {
+            // Pinned chart (watchlist → Add chart): label with its symbol.
+            const t = (node.getConfig() as { target?: { symbol?: string } } | undefined)?.target;
+            if (t?.symbol) rv.content = t.symbol;
+            return;
+          }
           if (node.getComponent() !== 'chart-bot') return;
           const slot = (node.getConfig() as { slot?: number } | undefined)?.slot;
           const sym = slot != null ? botSymbols[slot] : undefined;
