@@ -41,6 +41,39 @@ def test_silent_futures_flags_only_ticked_then_silent_fut():
     assert out[0]["silent_s"] == 1800.0
 
 
+def test_silent_futures_flags_stream_dead_after_reconnect():
+    """2026-12-15: after a watchdog reconnect every stream came back
+    with no ticks; they were skipped as 'never ticked' and the watchdog
+    reported recovered while quotes stayed dark for 12 minutes."""
+    rows = [
+        {**_row("MESM7"), "ticked_before": True,
+         "subscribed_at": NOW - timedelta(seconds=300)},   # dead since resub
+        {**_row("MYMM7"), "ticked_before": True,
+         "subscribed_at": NOW - timedelta(seconds=10)},    # just resubscribed
+        {**_row("GCF7"), "ticked_before": False,
+         "subscribed_at": NOW - timedelta(seconds=900)},   # illiquid, never ticked
+    ]
+    out = r.silent_futures(rows, NOW, threshold_s=60)
+    assert [x["symbol"] for x in out] == ["MESM7"]
+    assert out[0]["silent_s"] == 300.0
+
+
+def test_insync_ever_ticked_survives_resubscribe():
+    from ib_trader.ib.insync_client import InsyncClient
+    contract = SimpleNamespace(localSymbol="MESM7", symbol="MES", secType="FUT")
+    client = InsyncClient.__new__(InsyncClient)
+    client._ever_ticked = set()
+    client._streaming = {1: {"ticker": SimpleNamespace(time=NOW), "contract": contract}}
+    client.streaming_activity()
+    # Reconnect: subscription replaced by a fresh ticker that never ticks.
+    sub_at = NOW - timedelta(seconds=120)
+    client._streaming = {1: {"ticker": SimpleNamespace(time=None), "contract": contract,
+                             "subscribed_at": sub_at}}
+    [row] = client.streaming_activity()
+    assert row["last_tick_at"] is None
+    assert row["ticked_before"] is True and row["subscribed_at"] == sub_at
+
+
 @pytest.mark.parametrize("ct_dt,expected", [
     (datetime(2026, 11, 27, 3, 18, tzinfo=CT), True),    # Fri overnight
     (datetime(2026, 11, 27, 16, 30, tzinfo=CT), False),  # Fri after close
@@ -60,8 +93,8 @@ def test_state_reconnects_once_per_episode_then_alerts_then_resolves():
     assert st.step(2, 15) == "reconnect"  # confirmed → reconnect
     st2 = r.FuturesWatchdogState(min_confirmations=1, cooldown_s=0)
     assert st2.step(1, 0) == "reconnect"
-    assert st2.step(1, 15) == "alert"     # still dark → no second reconnect
-    assert st2.step(1, 30) == "alert"
+    assert st2.step(1, 15) == "resubscribe"  # still dark → cycle subs once
+    assert st2.step(1, 30) == "alert"     # still dark → no second reconnect
     assert st2.step(0, 45) == "resolve"   # recovered → clear alert
     assert st2.step(0, 60) == "none"
     assert st2.step(1, 75) == "reconnect" # new episode may reconnect again
@@ -93,6 +126,8 @@ def test_message_names_symbols():
     msg = r._fut_watchdog_message(silent, reconnecting=True)
     assert "NQZ6 1800s" in msg and "GCG7 90s" in msg and "Reconnecting" in msg
     assert "Still silent" in r._fut_watchdog_message(silent, reconnecting=False)
+    assert "refreshing every quote subscription" in r._fut_watchdog_message(
+        silent, reconnecting=False, resubscribing=True)
 
 
 @pytest.mark.asyncio
@@ -134,6 +169,46 @@ async def test_loop_alerts_and_reconnects_on_silent_futures():
     assert kwargs["trigger"] == r.FUT_WATCHDOG_TRIGGER
     assert kwargs["severity"] == "WARNING"
     assert "NQZ6" in kwargs["message"]
+
+
+@pytest.mark.asyncio
+async def test_loop_resubscribes_when_still_dark_after_reconnect():
+    activity = [_row("NQZ6", ago=1800)]
+    resubbed = asyncio.Event()
+
+    async def fake_resub(*, stagger_s):
+        resubbed.set()
+        return {"mkt_ok": 1, "mkt_fail": 0}
+
+    ctx = SimpleNamespace(
+        settings={
+            "futures_watchdog_interval_seconds": 0.001,
+            "futures_watchdog_min_confirmations": 1,
+            "futures_watchdog_reconnect_cooldown_seconds": 0,
+            "tick_watchdog_startup_grace_seconds": 0,
+            "prophylactic_resub_stagger_seconds": 0,
+        },
+        ib=SimpleNamespace(is_connected=lambda: True, streaming_activity=lambda: activity,
+                           prophylactic_resubscribe_all=fake_resub),
+        redis=None,
+    )
+    reconnect = AsyncMock(return_value=SimpleNamespace(reconnect_ok=True, reconnect_error=None))
+
+    class _FixedDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz else NOW
+
+    with patch.object(r, "reconnect_ib", reconnect), \
+         patch.object(r, "futures_ticks_expected", lambda: True), \
+         patch.object(r, "datetime", _FixedDT), \
+         patch("ib_trader.logging_.alerts.log_and_alert", AsyncMock()):
+        task = asyncio.create_task(r.futures_quote_watchdog_loop(ctx))
+        await asyncio.wait_for(resubbed.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert reconnect.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -183,9 +258,11 @@ def test_insync_streaming_activity_reports_last_tick():
     contract = SimpleNamespace(localSymbol="", symbol="GC", secType="FUT",
                                lastTradeDateOrContractMonth="20270224")
     client = InsyncClient.__new__(InsyncClient)
+    client._ever_ticked = set()
     client._streaming = {765079322: {"ticker": SimpleNamespace(time=ts), "contract": contract}}
     rows = client.streaming_activity()
     assert rows == [{"con_id": 765079322, "symbol": "GC 202702", "sec_type": "FUT",
-                     "last_tick_at": ts.replace(tzinfo=timezone.utc)}]
+                     "last_tick_at": ts.replace(tzinfo=timezone.utc),
+                     "subscribed_at": None, "ticked_before": True}]
     assert _display_symbol(SimpleNamespace(localSymbol="NQZ6")) == "NQZ6"
     assert _display_symbol(None) is None

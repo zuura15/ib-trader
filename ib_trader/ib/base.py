@@ -320,7 +320,10 @@ class IBClientBase(ABC):
 
         One dict per subscription: ``con_id``, ``symbol`` (local symbol,
         e.g. ``NQZ6``), ``sec_type`` and ``last_tick_at`` (aware UTC
-        datetime of the last tick IB pushed, or None if none yet). Read
+        datetime of the last tick IB pushed, or None if none yet),
+        ``subscribed_at`` (aware UTC, when the current subscription was
+        issued; may be None) and ``ticked_before`` (this con_id has
+        ticked at some point this process, e.g. before a reconnect). Read
         from in-memory ticker state; no IB API call. Default: none.
         """
         return []

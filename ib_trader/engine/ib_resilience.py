@@ -369,10 +369,13 @@ def silent_futures(
 ) -> list[dict]:
     """Streaming FUT contracts with no tick for more than ``threshold_s``.
 
-    A contract that hasn't ticked even once since it was subscribed is
-    skipped: that's an illiquid month or a fresh subscription, not a
-    stream that stopped. Returns rows with ``silent_s`` added, loudest
-    first.
+    A contract that hasn't ticked since it was subscribed is skipped
+    (an illiquid month or a fresh subscription) — unless it ticked
+    before (``ticked_before``), i.e. a stream that came back dead after
+    a reconnect / resubscribe; that one is silent since its
+    ``subscribed_at`` (2026-12-15: every quote stayed dark for 12 min
+    after a watchdog reconnect while the watchdog reported recovered).
+    Returns rows with ``silent_s`` added, loudest first.
     """
     out: list[dict] = []
     for row in activity:
@@ -380,7 +383,11 @@ def silent_futures(
             continue
         ts = row.get("last_tick_at")
         if ts is None:
-            continue
+            if not row.get("ticked_before"):
+                continue
+            ts = row.get("subscribed_at")
+            if ts is None:
+                continue
         silent_s = (now - ts).total_seconds()
         if silent_s > threshold_s:
             out.append({**row, "silent_s": round(silent_s, 1)})
@@ -415,8 +422,10 @@ class FuturesWatchdogState:
     An *episode* starts when silence is confirmed and ends when every
     FUT contract is ticking again. Within an episode the watchdog
     reconnects at most once (and never within ``cooldown_s`` of its
-    previous reconnect), then only keeps the alert up — so a contract
-    that stays dark after a reconnect can't cause a reconnect loop.
+    previous reconnect); if still dark it then cycles every quote
+    subscription once (``"resubscribe"`` — cancel + fresh reqMktData,
+    which unsticks streams a reconnect left dead), then only keeps the
+    alert up — so a contract that stays dark can't cause a loop.
     """
     min_confirmations: int = DEFAULT_FUT_MIN_CONFIRMATIONS
     cooldown_s: float = DEFAULT_FUT_RECONNECT_COOLDOWN_S
@@ -424,15 +433,18 @@ class FuturesWatchdogState:
     consecutive: int = 0
     in_episode: bool = False
     reconnected_this_episode: bool = False
+    resubscribed_this_episode: bool = False
     last_reconnect_mono: float | None = None
 
     def step(self, silent_count: int, now_mono: float) -> str:
-        """Return ``"none"``, ``"alert"``, ``"reconnect"`` or ``"resolve"``."""
+        """Return ``"none"``, ``"alert"``, ``"reconnect"``,
+        ``"resubscribe"`` or ``"resolve"``."""
         if silent_count == 0:
             self.consecutive = 0
             if self.in_episode:
                 self.in_episode = False
                 self.reconnected_this_episode = False
+                self.resubscribed_this_episode = False
                 return "resolve"
             return "none"
         self.consecutive += 1
@@ -447,20 +459,27 @@ class FuturesWatchdogState:
             self.reconnected_this_episode = True
             self.last_reconnect_mono = now_mono
             return "reconnect"
+        if self.reconnected_this_episode and not self.resubscribed_this_episode:
+            self.resubscribed_this_episode = True
+            return "resubscribe"
         return "alert"
 
 
-def _fut_watchdog_message(silent: list[dict], reconnecting: bool) -> str:
+def _fut_watchdog_message(
+    silent: list[dict], reconnecting: bool, resubscribing: bool = False,
+) -> str:
     names = ", ".join(
         f"{r.get('symbol') or r.get('con_id')} {r['silent_s']:.0f}s" for r in silent[:8]
     )
     more = f" (+{len(silent) - 8} more)" if len(silent) > 8 else ""
-    tail = (
-        "Reconnecting to IB to restart the streams."
-        if reconnecting else
-        "Still silent after an automatic reconnect — check the Gateway; "
-        "charts and bots may be on stale futures prices."
-    )
+    if reconnecting:
+        tail = "Reconnecting to IB to restart the streams."
+    elif resubscribing:
+        tail = ("Still silent after an automatic reconnect — "
+                "refreshing every quote subscription.")
+    else:
+        tail = ("Still silent after an automatic reconnect — check the Gateway; "
+                "charts and bots may be on stale futures prices.")
     return f"Futures quotes silent: {names}{more}. {tail}"
 
 
@@ -537,6 +556,7 @@ async def futures_quote_watchdog_loop(ctx: "AppContext") -> None:
                 continue
 
             reconnecting = action == "reconnect"
+            resubscribing = action == "resubscribe"
             logger.warning(
                 '{"event": "FUT_WATCHDOG_SILENCE", "action": "%s", "silent": %s}',
                 action, json.dumps(
@@ -547,7 +567,7 @@ async def futures_quote_watchdog_loop(ctx: "AppContext") -> None:
                 await log_and_alert(
                     redis=ctx.redis,
                     trigger=FUT_WATCHDOG_TRIGGER,
-                    message=_fut_watchdog_message(silent, reconnecting),
+                    message=_fut_watchdog_message(silent, reconnecting, resubscribing),
                     severity="WARNING",
                     exc_info=False,
                     dedup_key=FUT_WATCHDOG_DEDUP_KEY,
@@ -561,6 +581,14 @@ async def futures_quote_watchdog_loop(ctx: "AppContext") -> None:
                         '{"event": "FUT_WATCHDOG_RECONNECT_FAILED", "error": %s}',
                         json.dumps(result.reconnect_error),
                     )
+            elif resubscribing and hasattr(ctx.ib, "prophylactic_resubscribe_all"):
+                stagger_s = float(settings.get(
+                    "prophylactic_resub_stagger_seconds", DEFAULT_PROPHYLACTIC_STAGGER_S))
+                res = await ctx.ib.prophylactic_resubscribe_all(stagger_s=stagger_s)
+                logger.info(
+                    '{"event": "FUT_WATCHDOG_RESUBSCRIBED", "mkt_ok": %d, "mkt_fail": %d}',
+                    res["mkt_ok"], res["mkt_fail"],
+                )
         except asyncio.CancelledError:
             raise
         except Exception:

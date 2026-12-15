@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 import time
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -429,6 +429,12 @@ class InsyncClient(IBClientBase):
         # Ref-counted streaming market data subscriptions.
         # Key: con_id, Value: {"ticker": Ticker, "refs": int, "contract": Contract}
         self._streaming: dict[int, dict] = {}
+        # con_ids whose stream has ticked at least once this process.
+        # Survives the subscription clear on disconnect, so the futures
+        # watchdog can tell a stream that came back dead after a
+        # reconnect (ticked before, silent since resubscribe) from an
+        # illiquid contract that never ticks.
+        self._ever_ticked: set[int] = set()
         # Ref-counted 5-second real-time bar subscriptions.
         self._realtime_bars: dict[int, dict] = {}
         # Snapshots captured at disconnect so that bot-owned subscriptions
@@ -2243,7 +2249,10 @@ class InsyncClient(IBClientBase):
         ticker = self.__ib.reqMktData(
             contract, _generic_ticks_for(contract), False, False,
         )
-        self._streaming[con_id] = {"ticker": ticker, "refs": 1, "contract": contract, "enriched": True}
+        self._streaming[con_id] = {
+            "ticker": ticker, "refs": 1, "contract": contract, "enriched": True,
+            "subscribed_at": datetime.now(timezone.utc),
+        }
         logger.info(
             '{"event": "STREAMING_SUB_ADDED", "con_id": %d, "symbol": "%s"}',
             con_id, symbol,
@@ -2477,8 +2486,17 @@ class InsyncClient(IBClientBase):
             "bar_ok": bar_ok, "bar_fail": bar_fail, "bar_total": len(bar_items)
         }
 
+    def _note_ticked(self) -> None:
+        """Record every streaming con_id whose ticker has ticked."""
+        for con_id, entry in list(self._streaming.items()):
+            ticker = entry.get("ticker")
+            if ticker is not None and getattr(ticker, "time", None) is not None:
+                self._ever_ticked.add(con_id)
+
     def streaming_activity(self) -> list[dict]:
         """Last-tick time per live streaming subscription (see base)."""
+        self._note_ticked()
+        ever_ticked = self._ever_ticked
         rows: list[dict] = []
         for con_id, entry in list(self._streaming.items()):
             contract = entry.get("contract")
@@ -2491,6 +2509,8 @@ class InsyncClient(IBClientBase):
                 "symbol": _display_symbol(contract),
                 "sec_type": getattr(contract, "secType", None),
                 "last_tick_at": ts,
+                "subscribed_at": entry.get("subscribed_at"),
+                "ticked_before": con_id in ever_ticked,
             })
         return rows
 
@@ -3007,6 +3027,7 @@ class InsyncClient(IBClientBase):
         """
         stream_count = len(self._streaming)
         bar_count = len(self._realtime_bars)
+        self._note_ticked()
 
         # Snapshot pre-clear so resubscribe_pending() can replay every
         # subscription on the next connect, preserving ref counts and

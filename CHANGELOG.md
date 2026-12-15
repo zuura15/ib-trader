@@ -3,6 +3,18 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-15
+
+### Fixed
+- **Quotes stayed dark after a futures-watchdog reconnect.** After the
+  11:53 reconnect every resubscribed stream (positions, charts, most of the
+  watchlist) came back with no ticks; the watchdog skipped them as "never
+  ticked" and reported recovered, so position prices showed "—" for ~12 min
+  until a manual deep resync. The watchdog now remembers which contracts
+  had ticked before and counts them as silent since their resubscribe; if
+  still dark after its one reconnect it cycles every quote subscription
+  once (the deep-resync fix) before falling back to alert-only.
+
 ## 2026-12-14
 
 ### Changed
