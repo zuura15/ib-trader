@@ -23,6 +23,15 @@ type DataMode = 'mock' | 'live';
 // Detect mode from env or default to mock
 const DATA_MODE: DataMode = (import.meta.env.VITE_DATA_MODE === 'live') ? 'live' : 'mock';
 
+/** Per-contract position + live P&L published by PositionsPanel, keyed by
+ *  IB-paste symbol (``MESM7`` for futures, ticker for stocks). */
+export type ChartPnlEntry = {
+  qty: number;
+  pnl: number | null;
+  ibPnl?: number | null;
+  secType?: 'STK' | 'FUT' | 'OPT' | 'CRYPTO';
+};
+
 export type ChartTarget = {
   symbol: string;        // display label + underlying for OPT
   secType: 'STK' | 'FUT' | 'OPT' | 'CRYPTO';
@@ -103,8 +112,8 @@ interface AppStore {
   // consumers do a dumb key lookup. See 2026-06-11 chart-P&L design.
   // ``ibPnl`` is set only when ``pnl`` uses a LIFO basis (FUT, GH #101):
   // IB's average-cost figure for the hover tooltip.
-  chartPnl: Record<string, { qty: number; pnl: number | null; ibPnl?: number | null }>;
-  setChartPnl: (map: Record<string, { qty: number; pnl: number | null; ibPnl?: number | null }>) => void;
+  chartPnl: Record<string, ChartPnlEntry>;
+  setChartPnl: (map: Record<string, ChartPnlEntry>) => void;
 
 
   // Bots

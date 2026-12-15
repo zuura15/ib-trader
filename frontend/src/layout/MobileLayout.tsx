@@ -11,7 +11,9 @@ import { BotTradesPanel } from '../features/bots/BotTradesPanel';
 import { SettingsModal } from '../features/settings/SettingsModal';
 import { SignalRulesPanel } from '../features/signals/SignalRulesPanel';
 import { ChartAccordion } from '../features/mobile/ChartAccordion';
-import { chartSlots, useOpenCharts } from '../features/mobile/chartSlots';
+import {
+  applyOrder, mobileCharts, moveId, useChartOrder, useOpenCharts,
+} from '../features/mobile/chartSlots';
 import { useChartBotSymbols } from '../data/useChartBotSymbols';
 import { useStore } from '../data/store';
 
@@ -47,9 +49,12 @@ export function MobileLayout() {
   };
   const [sheet, setSheet] = useState<Sheet>(null);
   const sym = useChartBotSymbols();
-  const slots = chartSlots(sym);
+  const chartPnl = useStore((s) => s.chartPnl);
+  const [chartOrder, setChartOrder] = useChartOrder();
+  const charts = applyOrder(mobileCharts(sym, chartPnl), chartOrder);
+  const chartIds = charts.map((c) => c.id);
   const [openCharts, setOpenCharts] = useOpenCharts();
-  const allOpen = slots.length > 0 && slots.every((s) => openCharts.includes(s));
+  const allOpen = chartIds.length > 0 && chartIds.every((id) => openCharts.includes(id));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
 
@@ -74,7 +79,7 @@ export function MobileLayout() {
         action={tab === 'graphs' ? {
           label: allOpen ? 'Collapse all charts' : 'Expand all charts',
           icon: allOpen ? '⊟' : '⊞',
-          onClick: () => setOpenCharts(allOpen ? [] : slots),
+          onClick: () => setOpenCharts(allOpen ? [] : chartIds),
         } : null}
       />
 
@@ -83,7 +88,12 @@ export function MobileLayout() {
       <div className="mobile-layout-shell" style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <TabPane visible={tab === 'pos'}><PosTab /></TabPane>
         <TabPane visible={tab === 'graphs'}>
-          <ChartAccordion sym={sym} slots={slots} open={openCharts} setOpen={setOpenCharts} />
+          <ChartAccordion
+            charts={charts}
+            open={openCharts}
+            setOpen={setOpenCharts}
+            onMove={(id, to) => setChartOrder(moveId(chartIds, id, to))}
+          />
         </TabPane>
         <TabPane visible={tab === 'watch'}><WatchlistPanel /></TabPane>
       </div>

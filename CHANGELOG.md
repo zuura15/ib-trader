@@ -5,6 +5,13 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
 ## 2026-12-15
 
+### Added
+- **Mobile Graphs: a chart for every held position, and drag-to-reorder.**
+  Any position without a chart-bot chart now gets its own chart (same pane
+  as the others, no bot behind it); it drops off when the position closes.
+  Each chart has a ⠿ grip — press and drag to move it anywhere in the list
+  (auto-scrolls near the edges). The order is remembered.
+
 ### Fixed
 - **Quotes stayed dark after a futures-watchdog reconnect.** After the
   11:53 reconnect every resubscribed stream (positions, charts, most of the

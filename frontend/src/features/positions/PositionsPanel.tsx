@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useStore, type ChartTarget } from '../../data/store';
+import { useStore, type ChartTarget, type ChartPnlEntry } from '../../data/store';
 import { formatPrice, formatCurrency, pnlClass, formatIbPasteSymbol } from '../../utils/format';
 import { PanelShell } from '../../components/PanelShell';
 import { useVisibilityWake } from '../../hooks/useVisibilityWake';
@@ -107,11 +107,13 @@ function chartPnlKey(pos: BrokerPosition): string {
  *  calculation (computePnl above), one publisher (this panel), dumb
  *  lookups everywhere else. */
 function publishChartPnl(rows: BrokerPosition[]): void {
-  const map: Record<string, { qty: number; pnl: number | null; ibPnl?: number | null }> = {};
+  const map: Record<string, ChartPnlEntry> = {};
   for (const p of rows) {
     const qty = parseNum(p.quantity);
     if (!qty) continue;
-    map[chartPnlKey(p)] = { qty, pnl: computePnl(p), ibPnl: ibPnlIfLifo(p) };
+    map[chartPnlKey(p)] = {
+      qty, pnl: computePnl(p), ibPnl: ibPnlIfLifo(p), secType: positionTarget(p).secType,
+    };
   }
   useStore.getState().setChartPnl(map);
 }
