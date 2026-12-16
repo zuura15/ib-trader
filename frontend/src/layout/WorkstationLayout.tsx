@@ -1,9 +1,11 @@
 import { useRef, useCallback, useEffect } from 'react';
-import { Layout, Model, Actions, type TabNode, type ITabRenderValues } from 'flexlayout-react';
+import { Layout, Model, Actions, type Action, type TabNode, type ITabRenderValues } from 'flexlayout-react';
 import { useStore } from '../data/store';
 import { useChartBotSymbols } from '../data/useChartBotSymbols';
 import { componentFactory } from './ComponentFactory';
-import { registerLayoutModel } from './chartTabs';
+import {
+  builtinChartKey, closedChartTabs, isChartComponent, registerLayoutModel, rememberClosedChartTab,
+} from './chartTabs';
 import { variantA, variantB, variantC, variantD, variantT } from './variants';
 import type { LayoutVariant } from '../types';
 
@@ -170,8 +172,43 @@ const REMOVED_CHART_SLOTS = new Set<number>([
   11, // Bitcoin (BTC, watch-only crypto) — dropped 2026-11-29 for MYMZ6.
 ]);
 
+/** Give every chart tab a × (the global default is unclosable). */
+function markChartTabsClosable(raw: any): any {
+  const walk = (node: any) => {
+    if (!node) return;
+    if (node.type === 'tab' && isChartComponent(node.component)) node.enableClose = true;
+    if (Array.isArray(node.children)) node.children.forEach(walk);
+  };
+  walk(raw?.layout);
+  if (Array.isArray(raw?.borders)) raw.borders.forEach(walk);
+  return raw;
+}
+
+/** A variant's default layout with chart tabs closable and the built-in
+ *  chart tabs the user closed left out. */
+function defaultModelJson(variant: LayoutVariant): any {
+  const raw = markChartTabsClosable(structuredClone(variantDefaults[variant]));
+  const closed = closedChartTabs();
+  if (closed.size === 0) return raw;
+  const walk = (node: any) => {
+    if (!node || !Array.isArray(node.children)) return;
+    node.children = node.children.filter((c: any) => {
+      const key = c?.type === 'tab' ? builtinChartKey(c.component, c.config) : null;
+      return !(key && closed.has(key));
+    });
+    if (typeof node.selected === 'number' && node.selected >= node.children.length) {
+      node.selected = Math.max(0, node.children.length - 1);
+    }
+    node.children.forEach(walk);
+  };
+  walk(raw.layout);
+  if (Array.isArray(raw.borders)) raw.borders.forEach(walk);
+  return raw;
+}
+
 function migrateLayoutJson(raw: any): any {
   if (!raw || typeof raw !== 'object') return raw;
+  markChartTabsClosable(raw);
 
   // Prune retired chart-bot slots BEFORE the presence scan, so a
   // removed slot never masks (or anchors) an injection. Empty tabsets
@@ -227,10 +264,12 @@ function migrateLayoutJson(raw: any): any {
   visit(raw.layout);
   if (Array.isArray(raw.borders)) raw.borders.forEach(visit);
 
+  // Chart tabs the user closed stay closed (see chartTabs.ts).
+  const closed = closedChartTabs();
   for (const mig of MIGRATED_TABS) {
     const presenceKey = mig.slot != null
       ? `${mig.component}#${mig.slot}` : mig.component;
-    if (present.has(presenceKey)) continue;
+    if (present.has(presenceKey) || closed.has(presenceKey)) continue;
 
     // Find the parent tabset (or border) whose direct children contain the
     // anchor tab, and append the new tab there.
@@ -305,11 +344,11 @@ function loadModel(variant: LayoutVariant): Model {
         localStorage.setItem(STORAGE_PREFIX + variant, JSON.stringify(migrated));
       } catch { /* quota — ignore */ }
     } else {
-      model = Model.fromJson(variantDefaults[variant]);
+      model = Model.fromJson(defaultModelJson(variant));
     }
   } catch (e) {
     if (DEBUG_TAB_PERSIST) console.warn('[tabs] model load failed, using default', e);
-    model = Model.fromJson(variantDefaults[variant]);
+    model = Model.fromJson(defaultModelJson(variant));
   }
   // Layer our own tab-selection restoration on top — flexlayout's own
   // `selected` round-tripping is unreliable (toJson strips defaults).
@@ -379,6 +418,16 @@ export function WorkstationLayout() {
         factory={componentFactory}
         realtimeResize={true}
         onModelChange={onModelChange}
+        onAction={(action: Action) => {
+          // Closing a built-in chart tab (chart-bot slot, legacy chart):
+          // remember it so layout migration doesn't bring it back.
+          if (action.type === Actions.DELETE_TAB) {
+            const node = model.getNodeById(action.data.node as string) as TabNode | undefined;
+            const key = node ? builtinChartKey(node.getComponent(), node.getConfig()) : null;
+            if (key) rememberClosedChartTab(key);
+          }
+          return action;
+        }}
         onRenderTab={(node: TabNode, rv: ITabRenderValues) => {
           // Label chart tabs with the actual contract symbol (overrides
           // the persisted tab name; falls back to it until the map loads).

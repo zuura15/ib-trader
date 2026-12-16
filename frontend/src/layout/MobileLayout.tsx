@@ -12,8 +12,9 @@ import { SettingsModal } from '../features/settings/SettingsModal';
 import { SignalRulesPanel } from '../features/signals/SignalRulesPanel';
 import { ChartAccordion } from '../features/mobile/ChartAccordion';
 import {
-  applyOrder, mobileCharts, moveId, useChartOrder, useOpenCharts,
+  applyOrder, mobileCharts, moveId, useChartOrder, useHiddenCharts, useOpenCharts, usePinnedCharts,
 } from '../features/mobile/chartSlots';
+import { registerChartAdder } from './chartTabs';
 import { useChartBotSymbols } from '../data/useChartBotSymbols';
 import { useStore } from '../data/store';
 
@@ -51,9 +52,38 @@ export function MobileLayout() {
   const sym = useChartBotSymbols();
   const chartPnl = useStore((s) => s.chartPnl);
   const [chartOrder, setChartOrder] = useChartOrder();
-  const charts = applyOrder(mobileCharts(sym, chartPnl), chartOrder);
+  const [pinnedCharts, setPinnedCharts] = usePinnedCharts();
+  const [hiddenCharts, setHiddenCharts] = useHiddenCharts();
+  const charts = applyOrder(mobileCharts(sym, chartPnl, pinnedCharts, hiddenCharts), chartOrder);
   const chartIds = charts.map((c) => c.id);
   const [openCharts, setOpenCharts] = useOpenCharts();
+  const removeChart = (id: string) => {
+    setHiddenCharts([...hiddenCharts.filter((h) => h !== id), id]);
+    setPinnedCharts(pinnedCharts.filter((p) => `pos:${p.symbol}` !== id));
+    setOpenCharts(openCharts.filter((o) => o !== id));
+  };
+
+  // Long-press a watchlist / positions row → "Add chart": pin it to the
+  // Graphs list for good (bringing back a removed chart of that symbol),
+  // open it and switch to Graphs. Registered fresh each render so the
+  // adder sees current state.
+  useEffect(() => {
+    registerChartAdder((target, label) => {
+      const symbol = label.toUpperCase();
+      const slotIds = Object.entries(sym)
+        .filter(([, s]) => s.toUpperCase() === symbol).map(([slot]) => `slot:${slot}`);
+      const id = slotIds[0] ?? `pos:${symbol}`;
+      const revive = new Set([...slotIds, `pos:${symbol}`]);
+      setHiddenCharts(hiddenCharts.filter((h) => !revive.has(h)));
+      if (slotIds.length === 0 && !pinnedCharts.some((p) => p.symbol.toUpperCase() === symbol)) {
+        setPinnedCharts([...pinnedCharts, { symbol, secType: target.secType }]);
+      }
+      if (!openCharts.includes(id)) setOpenCharts([...openCharts, id]);
+      setTab('graphs');
+      return 'added';
+    });
+    return () => registerChartAdder(null);
+  });
   const allOpen = chartIds.length > 0 && chartIds.every((id) => openCharts.includes(id));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -93,6 +123,7 @@ export function MobileLayout() {
             open={openCharts}
             setOpen={setOpenCharts}
             onMove={(id, to) => setChartOrder(moveId(chartIds, id, to))}
+            onRemove={removeChart}
           />
         </TabPane>
         <TabPane visible={tab === 'watch'}><WatchlistPanel /></TabPane>

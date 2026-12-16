@@ -15,7 +15,9 @@ import type { MobileChart } from './chartSlots';
  * Besides the chart-bot slots, every held position without a chart-bot
  * gets a chart (charted directly by symbol). Each panel has a ⠿ grip:
  * press and drag it to move the chart anywhere in the list (the list
- * auto-scrolls near the edges); the order is remembered.
+ * auto-scrolls near the edges); the order is remembered. The × removes
+ * a chart until it's added back (long-press a watchlist / positions
+ * row → Add chart), which also pins any symbol for good.
  */
 
 const chevron = (isOpen: boolean) => (
@@ -26,13 +28,15 @@ const chevron = (isOpen: boolean) => (
 );
 
 export function ChartAccordion({
-  charts, open, setOpen, onMove,
+  charts, open, setOpen, onMove, onRemove,
 }: {
   charts: MobileChart[];
   open: string[];
   setOpen: (v: string[]) => void;
   /** Move chart ``id`` to ``toIndex`` in the displayed order. */
   onMove: (id: string, toIndex: number) => void;
+  /** × — remove chart ``id`` until it's added again. */
+  onRemove: (id: string) => void;
 }) {
   const chartPnl = useStore((s) => s.chartPnl);
   const toggle = (id: string) =>
@@ -102,6 +106,20 @@ export function ChartAccordion({
     onPointerCancel: () => setDragId(null),
   });
 
+  const removeBtn = (c: MobileChart, label: string) => (
+    <button
+      onClick={() => onRemove(c.id)}
+      aria-label={`Remove ${label} chart`}
+      title="Remove chart"
+      data-testid={`mobile-chart-remove-${c.id}`}
+      style={{
+        border: 'none', background: 'transparent', cursor: 'pointer',
+        color: 'var(--text-muted)', fontSize: 18, lineHeight: 1,
+        padding: '6px 8px', margin: '-6px 0', display: 'flex', alignItems: 'center',
+      }}
+    >×</button>
+  );
+
   const grip = (c: MobileChart, label: string) => (
     <span
       role="button"
@@ -170,6 +188,7 @@ export function ChartAccordion({
                       >
                         {chevron(true)}
                       </button>
+                      {removeBtn(c, label)}
                     </span>
                   )}
                 />
@@ -211,6 +230,7 @@ export function ChartAccordion({
                     </span>
                   )}
                 </button>
+                {removeBtn(c, label)}
               </div>
             )}
           </section>

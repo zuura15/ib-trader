@@ -13,6 +13,40 @@ import type { ChartTarget } from '../data/store';
 
 export const PINNED_CHART_COMPONENT = 'chart';
 
+// ── Closable chart tabs ───────────────────────────────────────────────
+// Every chart tab (chart-bot slots, pinned charts, the legacy selection
+// chart) can be closed with its ×. Built-in tabs that layout migration
+// would re-inject (chart-bot slots, the legacy chart) are remembered
+// here so they stay closed; re-adding a symbol goes through right-click
+// → Add chart. Pinned charts simply leave the layout.
+const CLOSED_KEY = 'ib-closed-chart-tabs';
+
+/** Identity of a built-in chart tab, as layout migration keys it
+ *  (``chart-bot#5``, ``chart``); null for pinned charts / other tabs. */
+export function builtinChartKey(component: string | undefined, config: unknown): string | null {
+  const c = (config ?? {}) as { slot?: unknown; target?: unknown };
+  if (component === 'chart-bot' && c.slot != null) return `chart-bot#${Number(c.slot)}`;
+  if (component === PINNED_CHART_COMPONENT && c.target == null) return PINNED_CHART_COMPONENT;
+  return null;
+}
+
+export function isChartComponent(component: string | undefined): boolean {
+  return component === 'chart-bot' || component === PINNED_CHART_COMPONENT;
+}
+
+export function closedChartTabs(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+  } catch { return new Set(); }
+}
+
+export function rememberClosedChartTab(key: string): void {
+  const s = closedChartTabs();
+  s.add(key);
+  try { localStorage.setItem(CLOSED_KEY, JSON.stringify([...s])); } catch { /* private mode */ }
+}
+
 interface TabsetBox { id: string; x: number; y: number; width: number; height: number }
 
 /** The tabset whose box sits furthest right, then lowest. Null when none
@@ -77,19 +111,25 @@ export function addChartTab(model: Model, target: ChartTarget, label: string = t
   return 'added';
 }
 
-// The workstation layout registers its live model here while mounted, so
-// panes (the watchlist) can add tabs without prop-drilling. Null on the
-// mobile layout, where there are no movable tabs.
-let activeModel: Model | null = null;
+// The active layout registers how to add a chart while mounted, so panes
+// (watchlist / positions right-click) can add one without prop-drilling:
+// the desktop workstation adds a tab, the mobile layout pins a chart to
+// its Graphs list.
+type ChartAdder = (target: ChartTarget, label: string) => AddChartResult;
+let activeAdder: ChartAdder | null = null;
+
+export function registerChartAdder(adder: ChartAdder | null): void {
+  activeAdder = adder;
+}
 
 export function registerLayoutModel(model: Model | null): void {
-  activeModel = model;
+  registerChartAdder(model ? (t, l) => addChartTab(model, t, l) : null);
 }
 
 export function canAddChartTab(): boolean {
-  return activeModel != null;
+  return activeAdder != null;
 }
 
 export function addChartTabToActiveLayout(target: ChartTarget, label?: string): AddChartResult {
-  return activeModel ? addChartTab(activeModel, target, label) : 'no-tabset';
+  return activeAdder ? activeAdder(target, label ?? target.symbol) : 'no-tabset';
 }

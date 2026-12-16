@@ -3,6 +3,19 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-16
+
+### Added
+- **Chart tabs stay until you remove them.** Desktop: every chart tab
+  (chart-bot slots too, not just right-click pins) has a ×; a closed
+  built-in chart stays closed across reloads and layout upgrades, and
+  right-click → Add chart brings any symbol back. Mobile Graphs: each
+  chart has a × (remembered), and long-pressing a watchlist / positions
+  row offers "Add chart", which pins it to the Graphs list for good (or
+  restores a removed one). Burrow 0.7.6 does the same: opening a symbol
+  from Portfolio / Watchlist adds its chart permanently, and the × on
+  the active pill removes one until it's opened again.
+
 ## 2026-12-15
 
 ### Added

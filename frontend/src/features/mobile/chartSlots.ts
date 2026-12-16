@@ -6,9 +6,15 @@ import type { ChartPnlEntry, ChartTarget } from '../../data/store';
 const SLOT_ORDER = [1, 7, 8, 9, 10, 5];
 const OPEN_KEY = 'ib-mobile-open-charts';
 const ORDER_KEY = 'ib-mobile-chart-order';
+const PINNED_KEY = 'ib-mobile-pinned-charts';
+const HIDDEN_KEY = 'ib-mobile-hidden-charts';
 
-/** One Graphs-tab chart: a chart-bot slot, or a held position that no
- *  chart-bot covers (charted directly by symbol, no bot behind it). */
+/** A chart added from the watchlist / positions (long-press → Add chart). */
+export type PinnedChart = { symbol: string; secType: ChartTarget['secType'] };
+
+/** One Graphs-tab chart: a chart-bot slot, or a symbol charted directly
+ *  with no bot behind it (a held position no chart-bot covers, or one
+ *  pinned from the watchlist / positions). */
 export type MobileChart =
   | { id: string; kind: 'slot'; slot: number; symbol: string | undefined }
   | { id: string; kind: 'position'; symbol: string; secType: ChartTarget['secType'] };
@@ -23,9 +29,11 @@ export function chartSlots(sym: Record<number, string>): number[] {
 }
 
 /** Default-ordered charts: chart-bot slots, then every held position
- *  (key = IB-paste symbol) not already charted by a slot, A→Z. */
+ *  (key = IB-paste symbol) not already charted by a slot, A→Z, then
+ *  pinned charts — minus the ones the user removed (``hidden`` ids). */
 export function mobileCharts(
   sym: Record<number, string>, positions: Record<string, ChartPnlEntry>,
+  pinned: PinnedChart[] = [], hidden: string[] = [],
 ): MobileChart[] {
   const out: MobileChart[] = chartSlots(sym).map((slot) => (
     { id: `slot:${slot}`, kind: 'slot', slot, symbol: sym[slot] }
@@ -40,7 +48,14 @@ export function mobileCharts(
       secType: positions[symbol].secType ?? 'STK',
     });
   }
-  return out;
+  const have = new Set(out.map((c) => (c.symbol ?? '').toUpperCase()));
+  for (const p of pinned) {
+    if (have.has(p.symbol.toUpperCase())) continue;
+    have.add(p.symbol.toUpperCase());
+    out.push({ id: `pos:${p.symbol}`, kind: 'position', symbol: p.symbol, secType: p.secType });
+  }
+  const gone = new Set(hidden);
+  return out.filter((c) => !gone.has(c.id));
 }
 
 /** Apply a saved id order: saved ids first (those still present), then
@@ -93,4 +108,26 @@ export function useOpenCharts(): [string[], (v: string[]) => void] {
 /** User's chart order (chart ids), remembered across reloads. */
 export function useChartOrder(): [string[], (v: string[]) => void] {
   return usePersisted(ORDER_KEY, () => readIds(ORDER_KEY) ?? []);
+}
+
+/** Charts pinned from the watchlist / positions, remembered. */
+export function usePinnedCharts(): [PinnedChart[], (v: PinnedChart[]) => void] {
+  const [value, setRaw] = useState<PinnedChart[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]');
+      return Array.isArray(v)
+        ? v.filter((x) => x && typeof x.symbol === 'string' && typeof x.secType === 'string')
+        : [];
+    } catch { return []; }
+  });
+  const set = (v: PinnedChart[]) => {
+    setRaw(v);
+    try { localStorage.setItem(PINNED_KEY, JSON.stringify(v)); } catch { /* private mode */ }
+  };
+  return [value, set];
+}
+
+/** Ids of charts the user removed; they stay gone until added again. */
+export function useHiddenCharts(): [string[], (v: string[]) => void] {
+  return usePersisted(HIDDEN_KEY, () => readIds(HIDDEN_KEY) ?? []);
 }
