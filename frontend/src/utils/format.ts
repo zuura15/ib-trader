@@ -129,6 +129,20 @@ export function formatIbPasteSymbol(row: Displayable): string {
   return `${sym}${code}${year % 10}`;
 }
 
+const OPT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Readable option label from IB's OCC localSymbol:
+ *  ``NVDA  280121C00130000`` → ``NVDA 21Jan28 130C``. Null if it doesn't parse. */
+export function formatOptionLabel(localSymbol: string | null | undefined): string | null {
+  const m = /^(\S+)\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec((localSymbol ?? '').trim());
+  if (!m) return null;
+  const [, root, yy, mm, dd, right, strike8] = m;
+  const month = OPT_MONTHS[Number(mm) - 1];
+  if (!month) return null;
+  const strike = Number(strike8) / 1000;
+  return `${root} ${dd}${month}${yy} ${strike}${right}`;
+}
+
 export type SecType = 'STK' | 'ETF' | 'FUT' | 'OPT';
 
 export function allSecTypes(): SecType[] {

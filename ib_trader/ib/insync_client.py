@@ -112,6 +112,24 @@ _US_EQUITY_TZ = ZoneInfo("America/New_York")
 _HIST_CLOSE_RETRY_S = 600.0
 
 
+# IB's "value not set" sentinel (Double.MAX_VALUE). PnLSingle sends it
+# for realized P&L on positions with no closes yet.
+_IB_UNSET_THRESHOLD = 1e300
+
+
+def _ib_pnl_value(v) -> Decimal | None:
+    """IB P&L float -> Decimal (cents), or None for NaN / unset sentinel."""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f or abs(f) >= _IB_UNSET_THRESHOLD:
+        return None
+    return Decimal(str(round(f, 2)))
+
+
 def _prev_close_from_daily_bars(bars, today: date) -> float | None:
     """Previous session's close from daily bars (oldest first): the last
     bar dated before ``today``. Today's own (partial) bar is skipped so
@@ -467,6 +485,8 @@ class InsyncClient(IBClientBase):
         self._ever_ticked: set[int] = set()
         # Ref-counted 5-second real-time bar subscriptions.
         self._realtime_bars: dict[int, dict] = {}
+        # con_id -> (account, ib_async PnLSingle); see subscribe_pnl_single.
+        self._pnl_single: dict[int, tuple[str, object]] = {}
         # Snapshots captured at disconnect so that bot-owned subscriptions
         # (chart-bot's quote+5s-bar feed, not on the watchlist and not
         # tied to an open position) survive across an IB Gateway
@@ -2690,6 +2710,51 @@ class InsyncClient(IBClientBase):
         """
         return list(self.__ib.positions())
 
+    async def subscribe_pnl_single(self, account: str, con_id: int) -> None:
+        """Start IB's streaming P&L for one position (reqPnLSingle).
+
+        Idempotent per con_id. IB pushes daily / unrealized / realized
+        P&L and market value about once a second; ib_async keeps the
+        returned PnLSingle object current, read via get_pnl_single.
+        """
+        if not account or not con_id or con_id in self._pnl_single:
+            return
+        await self._throttle()
+        pnl = self.__ib.reqPnLSingle(account, "", con_id)
+        self._pnl_single[con_id] = (account, pnl)
+        logger.info('{"event": "PNL_SINGLE_SUBSCRIBED", "con_id": %d}', con_id)
+
+    async def unsubscribe_pnl_single(self, con_id: int) -> None:
+        """Cancel the streaming P&L for one position, if subscribed."""
+        entry = self._pnl_single.pop(con_id, None)
+        if entry is None:
+            return
+        account, _ = entry
+        await self._throttle()
+        try:
+            self.__ib.cancelPnLSingle(account, "", con_id)
+        except Exception:
+            # Already gone IB-side (e.g. across a reconnect). Log, don't
+            # raise: the local entry is removed either way.
+            logger.warning(
+                '{"event": "PNL_SINGLE_CANCEL_FAILED", "con_id": %d}', con_id,
+                exc_info=True,
+            )
+        logger.info('{"event": "PNL_SINGLE_UNSUBSCRIBED", "con_id": %d}', con_id)
+
+    def get_pnl_single(self, con_id: int) -> dict | None:
+        """Latest IB P&L for one position, or None when not subscribed."""
+        entry = self._pnl_single.get(con_id)
+        if entry is None:
+            return None
+        pnl = entry[1]
+        return {
+            "daily_pnl": _ib_pnl_value(getattr(pnl, "dailyPnL", None)),
+            "unrealized_pnl": _ib_pnl_value(getattr(pnl, "unrealizedPnL", None)),
+            "realized_pnl": _ib_pnl_value(getattr(pnl, "realizedPnL", None)),
+            "value": _ib_pnl_value(getattr(pnl, "value", None)),
+        }
+
     def get_tickers(self) -> list:
         """Return ib-async Ticker objects for currently subscribed contracts.
 
@@ -3142,6 +3207,9 @@ class InsyncClient(IBClientBase):
 
         self._streaming.clear()
         self._realtime_bars.clear()
+        # IB drops reqPnLSingle subscriptions with the connection; the
+        # positions poll re-subscribes after reconnect.
+        self._pnl_single.clear()
         if stream_count or bar_count:
             logger.info(
                 '{"event": "IB_SUBSCRIPTIONS_CLEARED_ON_DISCONNECT", '

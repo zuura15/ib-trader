@@ -465,3 +465,25 @@ class IBClientBase(ABC):
             con_id: IB contract ID.
         """
         ...
+
+    # --- Per-position P&L (IB reqPnLSingle) -----------------------------
+    # Not abstract: a client without the feed simply reports no P&L and
+    # the UI shows "—". Only the live ib_async client implements it.
+
+    async def subscribe_pnl_single(self, account: str, con_id: int) -> None:
+        """Start IB's streaming P&L for one position. Idempotent."""
+        return None
+
+    async def unsubscribe_pnl_single(self, con_id: int) -> None:
+        """Stop the streaming P&L for one position, if subscribed."""
+        return None
+
+    def get_pnl_single(self, con_id: int) -> dict | None:
+        """Latest IB P&L for one position, or None when not subscribed.
+
+        Returns:
+            dict with ``daily_pnl``, ``unrealized_pnl``, ``realized_pnl``
+            and ``value`` (market value of the position, signed). Each
+            is a Decimal, or None while IB has not sent it yet.
+        """
+        return None

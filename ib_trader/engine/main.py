@@ -42,6 +42,7 @@ from ib_trader.data.repositories.bot_trade_repository import BotTradeRepository
 from ib_trader.data.repositories.template_repository import OrderTemplateRepository
 from ib_trader.data.repositories.execution_archive_repository import ExecutionArchiveRepository
 from ib_trader.engine.tracker import OrderTracker
+from ib_trader.engine.position_pnl import normalize_avg_cost, sync_pnl_subscriptions
 from ib_trader.logging_.logger import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -882,13 +883,8 @@ async def _refresh_positions_cache(ctx: AppContext, *, subscribe_mktdata: bool =
         # price so the UI value lines up directly with chart prices and
         # IB's order-ticket display. STK keeps avgCost as-is (multiplier
         # = 1 there).
-        if sec_type == "FUT" and multiplier:
-            try:
-                avg_cost = avg_cost_raw / Decimal(str(multiplier))
-            except Exception:
-                avg_cost = avg_cost_raw
-        else:
-            avg_cost = avg_cost_raw
+        # OPT/FOP report the same total-per-contract figure.
+        avg_cost = normalize_avg_cost(avg_cost_raw, sec_type, multiplier)
 
         # Enrich with live market price from the in-memory ticker
         market_price = None
@@ -955,7 +951,11 @@ async def _refresh_positions_cache(ctx: AppContext, *, subscribe_mktdata: bool =
                 logger.debug("market data subscribe failed for %s", sym, exc_info=e)
 
     # Atomic swap — readers see the old list or the new list, never partial.
+    previous = ctx.positions_cache
     ctx.positions_cache = positions
+    # IB per-position P&L (daily / unrealized / realized). Idempotent, so
+    # this poll also restores the subscriptions after a reconnect.
+    await sync_pnl_subscriptions(ctx.ib, previous, positions, ctx.redis)
     return len(positions)
 
 
@@ -1938,13 +1938,7 @@ async def _handle_position_event(ctx, position, sem=None) -> None:
         # reports total cost (price × multiplier) for FUT; we want the
         # per-unit price so the UI matches chart prices. STK is a
         # multiplier-of-1 no-op.
-        if sec_type == "FUT" and multiplier:
-            try:
-                avg_price = avg_price_raw / Decimal(str(multiplier))
-            except Exception:
-                avg_price = avg_price_raw
-        else:
-            avg_price = avg_price_raw
+        avg_price = normalize_avg_cost(avg_price_raw, sec_type, multiplier)
 
         # Seed the wrapper's contract cache. For FUT, re-qualify via
         # localSymbol so the cached contract has a populated exchange
@@ -2046,7 +2040,9 @@ async def _handle_position_event(ctx, position, sem=None) -> None:
                              and p.get("con_id") == con_id)]
         if qty != 0:
             new_cache.append(entry)
+        previous_cache = ctx.positions_cache
         ctx.positions_cache = new_cache
+        await sync_pnl_subscriptions(ctx.ib, previous_cache, new_cache, redis)
         wake = getattr(ctx, "pnl_rollup_wake", None)
         if sec_type == "FUT" and wake is not None and Decimal(str(prev_qty)) != qty:
             # A fill changed the position: rebuild the LIFO basis now

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useStore, type ChartTarget, type ChartPnlEntry } from '../../data/store';
-import { formatPrice, formatCurrency, pnlClass, formatIbPasteSymbol } from '../../utils/format';
+import { formatPrice, formatCurrency, pnlClass, formatIbPasteSymbol, formatOptionLabel } from '../../utils/format';
 import { PanelShell } from '../../components/PanelShell';
 import { useVisibilityWake } from '../../hooks/useVisibilityWake';
 import { canAddChartTab } from '../../layout/chartTabs';
@@ -36,9 +36,15 @@ interface BrokerPosition {
   // FUT only: per-unit LIFO cost of the open lots (GH #101). ``avg_cost``
   // stays IB's average cost; the panel displays LIFO when this is set.
   lifo_avg_cost?: string | null;
+  // IB's own per-position P&L (reqPnLSingle). ``total_pnl`` is
+  // unrealized + realized. Absent until IB has reported the position.
+  daily_pnl?: string | null;
+  unrealized_pnl?: string | null;
+  realized_pnl?: string | null;
+  total_pnl?: string | null;
 }
 
-type SortKey = 'symbol' | 'quantity' | 'price' | 'avg_cost' | 'pnl';
+type SortKey = 'symbol' | 'quantity' | 'price' | 'avg_cost' | 'day' | 'pnl' | 'total';
 type SortDir = 'asc' | 'desc';
 
 function parseNum(v: string | null | undefined): number {
@@ -57,6 +63,27 @@ function displayCost(pos: BrokerPosition): string {
  *  that's when the tooltip needs it. */
 function ibPnlIfLifo(pos: BrokerPosition): number | null {
   return pos.lifo_avg_cost != null ? computePnl(pos, pos.avg_cost) : null;
+}
+
+/** Parse an optional decimal string; null when absent or not a number. */
+function numOrNull(v: string | null | undefined): number | null {
+  if (v == null || v === '') return null;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Unrealized P&L shown in the panel: live price × LIFO/avg cost when a
+ *  price is streaming, else IB's own figure (options between pushes). */
+function unrealizedPnl(pos: BrokerPosition): number | null {
+  return computePnl(pos) ?? numOrNull(pos.unrealized_pnl);
+}
+
+/** Symbol cell text: readable contract for options, IB-paste otherwise. */
+function positionLabel(pos: BrokerPosition): string {
+  if ((pos.sec_type ?? '').toUpperCase() === 'OPT') {
+    return formatOptionLabel(pos.local_symbol) ?? pos.symbol;
+  }
+  return formatIbPasteSymbol(pos);
 }
 
 function computePnl(pos: BrokerPosition, cost: string = displayCost(pos)): number | null {
@@ -112,7 +139,7 @@ function publishChartPnl(rows: BrokerPosition[]): void {
     const qty = parseNum(p.quantity);
     if (!qty) continue;
     map[chartPnlKey(p)] = {
-      qty, pnl: computePnl(p), ibPnl: ibPnlIfLifo(p), secType: positionTarget(p).secType,
+      qty, pnl: unrealizedPnl(p), ibPnl: ibPnlIfLifo(p), secType: positionTarget(p).secType,
     };
   }
   useStore.getState().setChartPnl(map);
@@ -144,8 +171,14 @@ function sortPositions(positions: BrokerPosition[], key: SortKey, dir: SortDir):
       case 'avg_cost':
         cmp = parseNum(displayCost(a)) - parseNum(displayCost(b));
         break;
+      case 'day':
+        cmp = (numOrNull(a.daily_pnl) ?? -Infinity) - (numOrNull(b.daily_pnl) ?? -Infinity);
+        break;
       case 'pnl':
-        cmp = (computePnl(a) ?? -Infinity) - (computePnl(b) ?? -Infinity);
+        cmp = (unrealizedPnl(a) ?? -Infinity) - (unrealizedPnl(b) ?? -Infinity);
+        break;
+      case 'total':
+        cmp = (numOrNull(a.total_pnl) ?? -Infinity) - (numOrNull(b.total_pnl) ?? -Infinity);
         break;
     }
     return cmp * mult;
@@ -229,7 +262,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
   const selectedChartTarget = useStore((s) => s.selectedChartTarget);
   const setSelectedChartTarget = useStore((s) => s.setSelectedChartTarget);
   const [showStocks, setShowStocks] = useState(true);
-  const [showOptions, setShowOptions] = useState(false);
+  const [showOptions, setShowOptions] = useState(true);
   const [showFutures, setShowFutures] = useState(true);
   const [showOther, setShowOther] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('symbol');
@@ -338,12 +371,24 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
 
   const sorted = sortPositions(filtered, sortKey, sortDir);
 
-  // Compute total P&L across filtered positions
-  let totalPnl = 0;
-  for (const pos of filtered) {
-    const pnl = computePnl(pos);
-    if (pnl !== null) totalPnl += pnl;
-  }
+  // Column totals across filtered positions. A column whose rows are all
+  // unreported shows "—" rather than a misleading $0.
+  const sumOf = (f: (p: BrokerPosition) => number | null): number | null => {
+    let sum: number | null = null;
+    for (const p of filtered) {
+      const v = f(p);
+      if (v !== null) sum = (sum ?? 0) + v;
+    }
+    return sum;
+  };
+  const totalDay = sumOf(p => numOrNull(p.daily_pnl));
+  const totalPnl = sumOf(unrealizedPnl);
+  const totalOverall = sumOf(p => numOrNull(p.total_pnl));
+  const pnlCell = (v: number | null, extra?: React.TdHTMLAttributes<HTMLTableCellElement>) => (
+    <td className={`text-right font-mono ${v !== null ? pnlClass(v) : ''}`} {...extra}>
+      {v !== null ? formatCurrency(v) : <span className="value-na">—</span>}
+    </td>
+  );
 
   return (
     <PanelShell title="Positions" accent="blue" right={
@@ -379,8 +424,17 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
               <th className="text-right" style={thStyle('quantity')} onClick={() => handleSort('quantity')}>
                 Qty{sortIndicator('quantity')}
               </th>
-              <th className="text-right" style={thStyle('pnl')} onClick={() => handleSort('pnl')}>
-                P&L{sortIndicator('pnl')}
+              <th className="text-right" style={thStyle('day')} onClick={() => handleSort('day')}
+                title="Today's P&L, from IB">
+                Day{sortIndicator('day')}
+              </th>
+              <th className="text-right" style={thStyle('pnl')} onClick={() => handleSort('pnl')}
+                title="Unrealized P&L on the open position">
+                Unrl{sortIndicator('pnl')}
+              </th>
+              <th className="text-right" style={thStyle('total')} onClick={() => handleSort('total')}
+                title="Unrealized + realized P&L on this contract, from IB">
+                Total{sortIndicator('total')}
               </th>
               <th className="text-right" style={thStyle('price')} onClick={() => handleSort('price')}>
                 Price{sortIndicator('price')}
@@ -393,7 +447,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
           <tbody>
             {sorted.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
+                <td colSpan={7} style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
                   No positions
                 </td>
               </tr>
@@ -402,7 +456,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
               const avg = parseNum(displayCost(pos));
               const ibPnl = ibPnlIfLifo(pos);
               const mkt = pos.market_price ? parseNum(pos.market_price) : null;
-              const pnl = computePnl(pos);
+              const pnl = unrealizedPnl(pos);
               const isSelected =
                 selectedChartTarget != null &&
                 ((pos.con_id != null && selectedChartTarget.conId === pos.con_id) ||
@@ -449,7 +503,7 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
                       {/* IB-paste form (e.g. MESM6) for FUT — matches what
                           the user types in the CLI and what IB shows in
                           TWS / order tickets. STK falls through to symbol. */}
-                      {formatIbPasteSymbol(pos)}
+                      {positionLabel(pos)}
                     </span>
                   </td>
                   <td
@@ -459,13 +513,15 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
                   >
                     {qty > 0 ? '+' : ''}{qty}
                   </td>
-                  <td
-                    className={`text-right font-mono ${pnl !== null ? pnlClass(pnl) : ''}`}
-                    title={ibPnl !== null
-                      ? `LIFO basis. IB average cost: ${formatCurrency(ibPnl)}` : undefined}
-                  >
-                    {pnl !== null ? formatCurrency(pnl) : <span className="value-na">—</span>}
-                  </td>
+                  {pnlCell(numOrNull(pos.daily_pnl))}
+                  {pnlCell(pnl, {
+                    title: ibPnl !== null
+                      ? `LIFO basis. IB average cost: ${formatCurrency(ibPnl)}` : undefined,
+                  })}
+                  {pnlCell(numOrNull(pos.total_pnl), {
+                    title: pos.realized_pnl != null
+                      ? `Realized: ${formatCurrency(parseNum(pos.realized_pnl))} (IB average cost)` : undefined,
+                  })}
                   <td className="text-right font-mono" style={{ color: 'var(--text-primary)' }}>
                     {mkt !== null ? `$${mkt.toFixed(2)}` : <span className="value-na">—</span>}
                   </td>
@@ -489,10 +545,12 @@ export function PositionsPanel({ compact = false }: { compact?: boolean }) {
                   style={{ color: 'var(--text-secondary)', borderTop: '1px solid var(--border-default)' }}>
                   TOTAL
                 </td>
-                <td className={`text-right font-semibold font-mono ${pnlClass(totalPnl)}`}
-                  style={{ borderTop: '1px solid var(--border-default)' }}>
-                  {formatCurrency(totalPnl)}
-                </td>
+                {[totalDay, totalPnl, totalOverall].map((v, i) => (
+                  <td key={i} className={`text-right font-semibold font-mono ${v !== null ? pnlClass(v) : ''}`}
+                    style={{ borderTop: '1px solid var(--border-default)' }}>
+                    {v !== null ? formatCurrency(v) : <span className="value-na">—</span>}
+                  </td>
+                ))}
                 <td style={{ borderTop: '1px solid var(--border-default)' }} />
                 <td style={{ borderTop: '1px solid var(--border-default)' }} />
               </tr>

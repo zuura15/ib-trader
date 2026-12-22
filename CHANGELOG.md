@@ -5,6 +5,7 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
 ## 2026-12-22
 
+- **Positions: option prices and Day / Unrl / Total P&L for every position.** The engine subscribes to IB's per-position P&L (`reqPnLSingle`) for each held contract and attaches `daily_pnl`, `unrealized_pnl`, `realized_pnl` and `total_pnl` (unrealized + realized) to `/api/positions`. Options, which have no quote stream, get their price from IB's market value. Option (and FOP) average cost is now per-unit (divided by the multiplier, as futures already were), which also fixes 100x-off realized P&L on option closes from the app. Web Positions panel: Day, Unrl and Total columns with totals; options shown by default with a readable label (`NVDA 21Jan28 130C`). Burrow 0.7.9: each row shows Day / Unrl / Total, option rows show a price, and the header totals come from IB.
 - **Fixed: watchlist change / change % blank for some stocks** (seen on held GOOG, NVDA, AMZN). Their live tickers stopped receiving IB's previous-close tick, so no change could be computed. `get_ticker` now falls back to the previous session's close from IB daily bars, fetched once per stock per day (`PREV_CLOSE_HIST_FALLBACK`). Root cause of the lost close tick not yet found.
 - **Watchlist: right-click → Remove from watchlist** (web desktop; long-press on the mobile page). New `DELETE /api/watchlist/symbols/{symbol}` does the removal server-side so a stale client list can't clobber other edits. Burrow 0.7.8: long-press a Watchlist row → Remove.
 

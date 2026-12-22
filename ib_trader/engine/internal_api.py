@@ -816,8 +816,13 @@ async def get_positions():
     """
     if _ctx is None:
         raise HTTPException(status_code=503, detail="Engine not initialized")
+    from ib_trader.engine.position_pnl import with_ib_pnl
+
+    # IB's live per-position P&L is attached at read time so each WS push
+    # carries the latest values, not the cache's last rebuild.
+    positions = with_ib_pnl(_ctx.positions_cache, _ctx.ib.get_pnl_single)
     return with_lifo_cost(
-        _ctx.positions_cache, _ctx.lifo_basis,
+        positions, _ctx.lifo_basis,
         max_age_s=float(_ctx.settings.get("lifo_basis_max_age_seconds", 180)),
     )
 
