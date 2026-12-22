@@ -107,6 +107,27 @@ def _product_today(exchange: str) -> date:
     return _dt.datetime.now(tz).date()
 
 
+_US_EQUITY_TZ = ZoneInfo("America/New_York")
+# Retry a failed daily-bar previous-close lookup at most this often.
+_HIST_CLOSE_RETRY_S = 600.0
+
+
+def _prev_close_from_daily_bars(bars, today: date) -> float | None:
+    """Previous session's close from daily bars (oldest first): the last
+    bar dated before ``today``. Today's own (partial) bar is skipped so
+    the change is measured against yesterday's close, as IB's close tick
+    is. Returns None when no earlier bar has a usable close."""
+    for bar in reversed(list(bars or [])):
+        d = bar.date.date() if isinstance(bar.date, datetime) else bar.date
+        if d >= today:
+            continue
+        close = getattr(bar, "close", None)
+        if close is None or close != close or close <= 0:
+            return None
+        return float(close)
+    return None
+
+
 def _normalize_expiry(expiry: str | None) -> str | None:
     """Return a YYYYMMDD expiry string from a YYYYMM or YYYYMMDD input.
 
@@ -368,6 +389,15 @@ class InsyncClient(IBClientBase):
         # API message.  A bare Contract(conId=...) omits these fields and
         # causes IB to reject orders with "Missing order exchange".
         self._contract_cache: dict[int, Contract] = {}
+        # Previous close from daily bars, for stocks whose live ticker never
+        # got IB's close tick (2026-12-22: held GOOG/NVDA/AMZN streamed
+        # bid/ask/last all day with close=None, so the watchlist showed no
+        # change). con_id -> (session date it applies to, close).
+        self._hist_close: dict[int, tuple[date, float]] = {}
+        # con_id -> monotonic time of the last lookup attempt (in flight or
+        # failed), so a lookup is never repeated more than once per retry
+        # window.
+        self._hist_close_tried: dict[int, float] = {}
         # Symbol-keyed memoization of qualify_contract() return values.
         # ``_contract_cache`` (above) is keyed by con_id and is consulted
         # by *callers* — but qualify_contract itself, when invoked with
@@ -2544,6 +2574,8 @@ class InsyncClient(IBClientBase):
             cached_close = entry.get("_cached_close")
             if cached_close is not None:
                 close = cached_close
+        if close is None and _sec_type_of(entry.get("contract")) == "STK":
+            close = self._daily_bar_close(con_id, entry["contract"])
         if close is not None:
             entry["_cached_close"] = close
 
@@ -2565,6 +2597,62 @@ class InsyncClient(IBClientBase):
             "low_52w": _val(getattr(t, 'low52week', None)),
             "ticker_time": ticker_time,
         }
+
+    def _daily_bar_close(self, con_id: int, contract) -> float | None:
+        """Previous close for a stock from IB daily bars, or None while the
+        lookup is pending. Starts at most one background lookup per con_id
+        per retry window; the result is kept for the rest of the session
+        date, across resubscribes."""
+        today = datetime.now(_US_EQUITY_TZ).date()
+        cached = self._hist_close.get(con_id)
+        if cached is not None and cached[0] == today:
+            return cached[1]
+        now = time.monotonic()
+        tried = self._hist_close_tried.get(con_id)
+        if tried is not None and now - tried < _HIST_CLOSE_RETRY_S:
+            return None
+        self._hist_close_tried[con_id] = now
+        try:
+            asyncio.get_running_loop().create_task(
+                self._fetch_daily_bar_close(con_id, contract, today),
+            )
+        except RuntimeError:
+            # No running loop (sync caller outside the engine) — the next
+            # call from inside the loop starts the lookup.
+            self._hist_close_tried.pop(con_id, None)
+        return None
+
+    async def _fetch_daily_bar_close(self, con_id: int, contract, today: date) -> None:
+        """Fill ``_hist_close`` for ``con_id`` from the last few daily bars."""
+        await self._throttle()
+        try:
+            bars = await self.__ib.reqHistoricalDataAsync(
+                contract,
+                endDateTime="",
+                durationStr="5 D",
+                barSizeSetting="1 day",
+                whatToShow="TRADES",
+                useRTH=True,
+                formatDate=1,
+            )
+        except Exception:
+            logger.warning(
+                '{"event": "PREV_CLOSE_HIST_FAILED", "con_id": %d, "symbol": "%s"}',
+                con_id, getattr(contract, "symbol", ""), exc_info=True,
+            )
+            return
+        close = _prev_close_from_daily_bars(bars, today)
+        if close is None:
+            logger.warning(
+                '{"event": "PREV_CLOSE_HIST_EMPTY", "con_id": %d, "symbol": "%s", "bars": %d}',
+                con_id, getattr(contract, "symbol", ""), len(bars or []),
+            )
+            return
+        self._hist_close[con_id] = (today, close)
+        logger.info(
+            '{"event": "PREV_CLOSE_HIST_FALLBACK", "con_id": %d, "symbol": "%s", "close": %s}',
+            con_id, getattr(contract, "symbol", ""), close,
+        )
 
     def has_contract_cached(self, con_id: int) -> bool:
         """Return True if the in-memory contract cache has a fully-specified

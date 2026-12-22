@@ -5,6 +5,7 @@ Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
 ## 2026-12-22
 
+- **Fixed: watchlist change / change % blank for some stocks** (seen on held GOOG, NVDA, AMZN). Their live tickers stopped receiving IB's previous-close tick, so no change could be computed. `get_ticker` now falls back to the previous session's close from IB daily bars, fetched once per stock per day (`PREV_CLOSE_HIST_FALLBACK`). Root cause of the lost close tick not yet found.
 - **Watchlist: right-click → Remove from watchlist** (web desktop; long-press on the mobile page). New `DELETE /api/watchlist/symbols/{symbol}` does the removal server-side so a stale client list can't clobber other edits. Burrow 0.7.8: long-press a Watchlist row → Remove.
 
 ## 2026-12-16
