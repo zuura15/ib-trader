@@ -3,6 +3,7 @@
 GET  /api/watchlist         — live market data for watchlist symbols
 GET  /api/watchlist/symbols — current symbol list from config
 PUT  /api/watchlist/symbols — update symbol list in config
+DELETE /api/watchlist/symbols/{symbol} — remove one symbol
 """
 import logging
 
@@ -138,3 +139,19 @@ async def update_symbols(body: SymbolsUpdate, redis=Depends(get_redis)):
         '{"event": "WATCHLIST_SYMBOLS_UPDATED", "count": %d}', len(symbols),
     )
     return {"symbols": symbols, "max": _MAX_SYMBOLS}
+
+
+@router.delete("/symbols/{symbol}")
+async def remove_symbol(symbol: str, redis=Depends(get_redis)):
+    """Remove one symbol from the watchlist (right-click → Remove).
+
+    Server-side read-modify-write, so a client holding a stale list can't
+    clobber edits made elsewhere the way a full PUT would. Idempotent:
+    a symbol that isn't listed returns ``removed: false``."""
+    from ib_trader.config.watchlist_runtime import remove_watchlist_symbol
+    symbols, removed = await remove_watchlist_symbol(redis, symbol)
+    logger.info(
+        '{"event": "WATCHLIST_SYMBOL_REMOVED", "symbol": "%s", "removed": %s, "count": %d}',
+        symbol.upper(), "true" if removed else "false", len(symbols),
+    )
+    return {"symbols": symbols, "removed": removed, "max": _MAX_SYMBOLS}

@@ -3,6 +3,10 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-22
+
+- **Watchlist: right-click → Remove from watchlist** (web desktop; long-press on the mobile page). New `DELETE /api/watchlist/symbols/{symbol}` does the removal server-side so a stale client list can't clobber other edits. Burrow 0.7.8: long-press a Watchlist row → Remove.
+
 ## 2026-12-16
 
 ### Added

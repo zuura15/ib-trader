@@ -93,3 +93,21 @@ class TestChartAnchors:
         assert "NQU6" not in syms
         assert "MNQU6" not in syms
         assert "ESU6" not in syms
+
+
+class TestRemove:
+    @pytest.mark.asyncio
+    async def test_removes_one_symbol_keeping_order(self):
+        r = FakeRedis({StateKeys.watchlist_symbols(): json.dumps(["GCG7", "QQQ", "ESZ6", "GLD"])})
+        out, removed = await wr.remove_watchlist_symbol(r, "esz6")
+        assert removed is True
+        assert out == ["GCG7", "QQQ", "GLD"]
+        assert json.loads(r.store[StateKeys.watchlist_symbols()]) == ["GCG7", "QQQ", "GLD"]
+
+    @pytest.mark.asyncio
+    async def test_missing_symbol_is_a_noop(self):
+        r = FakeRedis({StateKeys.watchlist_symbols(): json.dumps(["QQQ"])})
+        out, removed = await wr.remove_watchlist_symbol(r, "TSLA")
+        assert removed is False
+        assert out == ["QQQ"]
+        assert json.loads(r.store[StateKeys.watchlist_symbols()]) == ["QQQ"]

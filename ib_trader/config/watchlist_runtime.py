@@ -63,6 +63,18 @@ async def set_watchlist_symbols(redis, symbols: list[str]) -> list[str]:
     return norm
 
 
+async def remove_watchlist_symbol(redis, symbol: str) -> tuple[list[str], bool]:
+    """Drop ``symbol`` (case-insensitive) from the operator watchlist.
+
+    Returns ``(symbols, removed)``; removing a symbol that isn't listed
+    leaves the list unchanged and returns ``removed=False``."""
+    target = symbol.upper().strip()
+    current = await resolve_watchlist_symbols(redis)
+    if target not in current:
+        return current, False
+    return await set_watchlist_symbols(redis, [s for s in current if s != target]), True
+
+
 def chart_anchor_symbols() -> list[str]:
     """Chart-bot contract symbols, auto-anchored so their quote subs never
     lapse independent of the operator watchlist. Best-effort: returns []

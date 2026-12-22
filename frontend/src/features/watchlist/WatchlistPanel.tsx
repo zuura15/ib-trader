@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useStore, type ChartTarget } from '../../data/store';
 import { PanelShell } from '../../components/PanelShell';
 import { WatchlistConfig } from './WatchlistConfig';
-import { canAddChartTab } from '../../layout/chartTabs';
 import { AddChartMenu, type AddChartMenuState } from '../../components/AddChartMenu';
 
 /** Chart target for a watchlist row — same as a left-click selects
@@ -35,12 +34,30 @@ function changeColor(v: string | null): string {
   return 'var(--text-secondary)';
 }
 
+/** Removes a symbol server-side, dropping the row at once; the row comes
+ *  back if the server refuses. The store's slow resync takes the
+ *  server's list from there. */
+function useRemoveFromWatchlist() {
+  const setWatchlist = useStore((s) => s.setWatchlist);
+  return (symbol: string) => {
+    const { watchlist, watchlistGeneratedAt } = useStore.getState();
+    setWatchlist(watchlist.filter((w) => w.symbol !== symbol), watchlistGeneratedAt);
+    fetch(`/api/watchlist/symbols/${encodeURIComponent(symbol)}`, { method: 'DELETE' })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
+      .catch((err) => {
+        console.error('watchlist remove failed', symbol, err);
+        setWatchlist(watchlist, watchlistGeneratedAt);
+      });
+  };
+}
+
 export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
   const watchlist = useStore((s) => s.watchlist);
   const selectedChartTarget = useStore((s) => s.selectedChartTarget);
   const setSelectedChartTarget = useStore((s) => s.setSelectedChartTarget);
   const [configOpen, setConfigOpen] = useState(false);
   const [menu, setMenu] = useState<AddChartMenuState | null>(null);
+  const removeFromWatchlist = useRemoveFromWatchlist();
 
   return (
     <PanelShell title="Watchlist" accent="green" right={
@@ -95,9 +112,8 @@ export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
                   key={item.symbol}
                   onClick={() => setSelectedChartTarget(rowTarget(item.symbol))}
                   onContextMenu={(e) => {
-                    // Only on the desktop workstation (movable tabs);
-                    // elsewhere keep the browser's own menu.
-                    if (!canAddChartTab()) return;
+                    // Right-click (long-press on touch): add a chart
+                    // and/or remove the symbol from the watchlist.
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, target: rowTarget(item.symbol), label: item.symbol });
                   }}
@@ -149,7 +165,17 @@ export function WatchlistPanel({ compact = false }: { compact?: boolean }) {
         )}
       </div>
       <WatchlistConfig open={configOpen} onClose={() => setConfigOpen(false)} />
-      {menu && <AddChartMenu {...menu} onClose={() => setMenu(null)} />}
+      {menu && (
+        <AddChartMenu
+          {...menu}
+          onClose={() => setMenu(null)}
+          actions={[{
+            label: `Remove ${menu.label} from watchlist`,
+            danger: true,
+            onSelect: () => removeFromWatchlist(menu.label),
+          }]}
+        />
+      )}
     </PanelShell>
   );
 }
