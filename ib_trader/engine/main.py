@@ -1257,7 +1257,7 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
 
     import time
     from decimal import Decimal, InvalidOperation
-    from ib_trader.engine.lifo_pnl import compute_lifo
+    from ib_trader.engine.lifo_pnl import compute_lifo, keep_verified_basis
     from ib_trader.logging_.alerts import log_and_alert
 
     # Archived fills per contract, keyed by the executions window's start:
@@ -1369,6 +1369,11 @@ async def _pnl_rollup_loop(ctx: AppContext) -> None:
                     dedup_key="LIFO_HISTORY_READ_FAILED",
                 )
             lifo = compute_lifo(execs, fut_positions, history)
+            # Across IB's nightly reset the rebuild can degrade to an
+            # unverified seed; keep the last verified lots instead.
+            lifo = keep_verified_basis(
+                lifo, getattr(ctx, "lifo_basis", None) or {}, fut_positions,
+            )
             # Stamp each basis with when it was built and the IB average
             # cost it was built against, so consumers can tell a basis
             # that no longer matches the live position (lifo_basis_current).

@@ -355,3 +355,54 @@ def test_diluted_seed_without_history_falls_back_to_ib_avg():
     pos = {"GCZ6": {"quantity": "-3", "avg_cost": str(ib_avg), "multiplier": "100"}}
     res = compute_lifo(window, pos)["GCZ6"]
     assert res.method == "avg" and res.reason == "seed_ill_conditioned"
+
+
+class TestKeepVerifiedBasis:
+    """2026-12-23 MNQH7: across IB's nightly reset the rebuild seeded one
+    lot at 27,774.56 for a lot really bought at 28,176."""
+
+    from ib_trader.engine.lifo_pnl import LifoResult as _R
+
+    def _prev(self, seed="history", carried=False, qty="1", cost="28176.305"):
+        return self._R(method="lifo", seed_source=seed, carried=carried,
+                       lots=[Lot(D(qty), D(cost))], realized_by_exec={"e1": D("-43.94")})
+
+    def _degraded(self):
+        return self._R(method="lifo", seed_source="ib_avg",
+                       history_note="history_no_flat_point",
+                       lots=[Lot(D("1"), D("27774.555"))])
+
+    def _keep(self, new, prev, qty="1.0"):
+        from ib_trader.engine.lifo_pnl import keep_verified_basis
+        return keep_verified_basis(new, prev, {"MNQH7": {"quantity": qty}})["MNQH7"]
+
+    def test_degraded_rebuild_keeps_verified_lots(self):
+        res = self._keep({"MNQH7": self._degraded()}, {"MNQH7": self._prev()})
+        assert res.avg_cost == D("28176.305")
+        assert res.seed_source == "kept" and res.history_note == "history_no_flat_point"
+        assert res.realized_by_exec == {"e1": D("-43.94")}
+
+    def test_symbol_dropped_from_rebuild_keeps_verified_lots(self):
+        from ib_trader.engine.lifo_pnl import keep_verified_basis
+        out = keep_verified_basis({}, {"MNQH7": self._prev()}, {"MNQH7": {"quantity": "1"}})
+        assert out["MNQH7"].avg_cost == D("28176.305")
+
+    def test_carried_basis_is_kept(self):
+        res = self._keep({"MNQH7": self._degraded()}, {"MNQH7": self._prev(seed=None, carried=True)})
+        assert res.avg_cost == D("28176.305")
+
+    def test_quantity_change_lets_rebuild_win(self):
+        res = self._keep({"MNQH7": self._degraded()}, {"MNQH7": self._prev()}, qty="2.0")
+        assert res.avg_cost == D("27774.555")
+
+    def test_verified_rebuild_wins(self):
+        fresh = self._R(method="lifo", seed_source="history", lots=[Lot(D("1"), D("28000"))])
+        assert self._keep({"MNQH7": fresh}, {"MNQH7": self._prev()}).avg_cost == D("28000")
+
+    def test_unverified_previous_not_kept(self):
+        res = self._keep({"MNQH7": self._degraded()}, {"MNQH7": self._prev(seed="ib_avg")})
+        assert res.avg_cost == D("27774.555")
+
+    def test_flat_position_not_kept(self):
+        from ib_trader.engine.lifo_pnl import keep_verified_basis
+        assert keep_verified_basis({}, {"MNQH7": self._prev()}, {}) == {}

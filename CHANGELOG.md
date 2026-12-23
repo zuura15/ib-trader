@@ -3,6 +3,10 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-23
+
+- **Fixed: futures Open P&L jumped to a wrong LIFO cost overnight** (MNQH7 showed cost 27,774.56, +$106, for a lot bought at 28,176). At IB's nightly reset the executions window drops the previous session's fills and IB re-bases its average cost from its tax lots, so the archived-fill replay could no longer be verified and the basis fell back to a back-solved seed. The engine now keeps the last verified LIFO lots while the position quantity is unchanged (`seed_source: "kept"`). An engine restart after the reset still falls back.
+
 ## 2026-12-22
 
 - **Positions: option prices and Day / Unrl / Total P&L for every position.** The engine subscribes to IB's per-position P&L (`reqPnLSingle`) for each held contract and attaches `daily_pnl`, `unrealized_pnl`, `realized_pnl` and `total_pnl` (unrealized + realized) to `/api/positions`. Options, which have no quote stream, get their price from IB's market value. Option (and FOP) average cost is now per-unit (divided by the multiplier, as futures already were), which also fixes 100x-off realized P&L on option closes from the app. Web Positions panel: Day, Unrl and Total columns with totals; options shown by default with a readable label (`NVDA 21Jan28 130C`). Burrow 0.7.9: each row shows Day / Unrl / Total, option rows show a price, and the header totals come from IB.

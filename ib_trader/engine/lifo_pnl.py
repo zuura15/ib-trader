@@ -413,6 +413,47 @@ def _compute_one(
     return result
 
 
+def keep_verified_basis(
+    new: dict[str, LifoResult],
+    previous: dict[str, LifoResult],
+    positions: dict[str, dict],
+) -> dict[str, LifoResult]:
+    """Keep the last verified LIFO lots when a rebuild degrades.
+
+    IB's executions window drops the previous session's fills at its
+    nightly reset, and IB re-bases its average cost from its tax lots at
+    about the same time. Replaying archived fills can then no longer be
+    verified against IB's average cost, and the rebuild falls back to one
+    lot at a back-solved cost: 2026-12-23 MNQH7 showed a cost of 27,774.56
+    for a lot bought at 28,176. A basis that was verified (built from
+    history or from fills in the window, or carried forward through the
+    app's own fills) is kept instead, while it still holds the position's
+    quantity. A quantity change the engine did not carry means fills it
+    has not seen, so the rebuild wins then.
+    """
+    out = dict(new)
+    for sym, pos in positions.items():
+        prev = previous.get(sym)
+        if prev is None or prev.method != "lifo" or not prev.lots:
+            continue
+        if prev.seed_source == "ib_avg" and not prev.carried:
+            continue
+        cur = new.get(sym)
+        if cur is not None and cur.method == "lifo" and cur.seed_source != "ib_avg":
+            continue
+        qty = _dec(pos.get("quantity"))
+        if qty is None or qty != prev.open_qty:
+            continue
+        out[sym] = LifoResult(
+            method="lifo",
+            lots=[Lot(lot.qty, lot.cost) for lot in prev.lots],
+            seed_source="kept",
+            history_note=cur.history_note if cur is not None else None,
+            realized_by_exec=dict(prev.realized_by_exec),
+        )
+    return out
+
+
 def _dec(v: Any) -> Decimal | None:
     if v is None or v == "":
         return None
