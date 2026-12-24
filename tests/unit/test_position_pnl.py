@@ -113,6 +113,7 @@ class TestIbPnlValue:
 def _client():
     client = InsyncClient(host="127.0.0.1", port=4002, client_id=9999, account_id="DU0")
     fake_ib = MagicMock()
+    fake_ib.wrapper.pnlSingleKey2ReqId = {}
     client._InsyncClient__ib = fake_ib
     client._throttle = AsyncMock()
     return client, fake_ib
@@ -140,6 +141,14 @@ class TestInsyncPnlSingle:
         assert client.get_pnl_single(5) is None
         await client.unsubscribe_pnl_single(5)  # no-op when absent
         assert fake_ib.cancelPnLSingle.call_count == 1
+
+    async def test_resubscribe_drops_stale_ib_async_request(self):
+        client, fake_ib = _client()
+        fake_ib.wrapper.pnlSingleKey2ReqId = {("DU0", "", 5): 42}
+        fake_ib.reqPnLSingle.return_value = SimpleNamespace()
+        await client.subscribe_pnl_single("DU0", 5)
+        fake_ib.cancelPnLSingle.assert_called_once_with("DU0", "", 5)
+        fake_ib.reqPnLSingle.assert_called_once_with("DU0", "", 5)
 
     async def test_skips_missing_account(self):
         client, fake_ib = _client()

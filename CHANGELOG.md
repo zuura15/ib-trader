@@ -3,6 +3,10 @@
 All notable changes to IB Trader are recorded here.
 Format: date, type (Added / Changed / Fixed / Deprecated), description.
 
+## 2026-12-24
+
+- **Fixed: per-position P&L stopped updating after an IB reconnect.** ib_async still held the old `reqPnLSingle` request, so every resubscribe failed an assertion (`PNL_SINGLE_SUBSCRIBE_FAILED` x39) and Day / Unrl / Total froze. The stale request is now cancelled before resubscribing.
+
 ## 2026-12-23
 
 - **Fixed: futures Open P&L jumped to a wrong LIFO cost overnight** (MNQH7 showed cost 27,774.56, +$106, for a lot bought at 28,176). At IB's nightly reset the executions window drops the previous session's fills and IB re-bases its average cost from its tax lots, so the archived-fill replay could no longer be verified and the basis fell back to a back-solved seed. The engine now keeps the last verified LIFO lots while the position quantity is unchanged (`seed_source: "kept"`). An engine restart after the reset still falls back.

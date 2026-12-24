@@ -2720,6 +2720,12 @@ class InsyncClient(IBClientBase):
         if not account or not con_id or con_id in self._pnl_single:
             return
         await self._throttle()
+        # Across a reconnect ib_async can still hold the old request's key
+        # (we cleared ours on disconnect); reqPnLSingle then asserts. Drop
+        # the stale request first (2026-12-24: 39 failed resubscribes).
+        if (account, "", con_id) in self.__ib.wrapper.pnlSingleKey2ReqId:
+            self.__ib.cancelPnLSingle(account, "", con_id)
+            logger.info('{"event": "PNL_SINGLE_STALE_DROPPED", "con_id": %d}', con_id)
         pnl = self.__ib.reqPnLSingle(account, "", con_id)
         self._pnl_single[con_id] = (account, pnl)
         logger.info('{"event": "PNL_SINGLE_SUBSCRIBED", "con_id": %d}', con_id)
